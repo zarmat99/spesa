@@ -21,8 +21,15 @@ export async function cifra(segreto, password, extra = {}) {
   return { versione: 1, kdf: 'PBKDF2-SHA256', giri: GIRI, sale: a64(sale), iv: a64(iv), cifrato: a64(cifrato), impostato: new Date().toISOString().slice(0, 10), ...extra };
 }
 
-/** Decifra chiave.json con la password. null se la password è sbagliata. */
-export async function decifra(blob, password) {
+/**
+ * Le versioni 1.1–1.3 dell'app, prima di cifrare, toglievano maiuscole e spazi dalla password:
+ * un chiave.json salvato da loro si apre con la password passata per la stessa trasformazione.
+ */
+function comeVersioniVecchie(p) {
+  return String(p).normalize('NFKC').toLowerCase().trim().replace(/[\s\-_.,;:]+/g, '-');
+}
+
+async function prova(blob, password) {
   try {
     const chiave = await chiaveDa(password, da64(blob.sale), blob.giri || GIRI);
     const chiaro = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: da64(blob.iv) }, chiave, da64(blob.cifrato));
@@ -30,6 +37,14 @@ export async function decifra(blob, password) {
   } catch {
     return null;
   }
+}
+
+/** Decifra chiave.json con la password (esatta, come in Casa). null se la password è sbagliata. */
+export async function decifra(blob, password) {
+  const esatta = await prova(blob, password);
+  if (esatta) return esatta;
+  const vecchia = comeVersioniVecchie(password);
+  return vecchia !== password ? prova(blob, vecchia) : null;
 }
 
 /**
