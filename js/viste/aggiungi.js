@@ -3,7 +3,7 @@
 
 import { h, icona, bottone, apriFoglio, conferma, messaggio, sezione, scelta, pallino } from '../dom.js';
 import { leggiScontrino, unisciRighe } from '../lettura.js';
-import { allineaNomi, indovinaCategoria, nomeLeggibile, nomeMetodo } from '../modello.js';
+import { allineaNomi, indovinaCategoria, nomeLeggibile, nomeMetodo, eCarta } from '../modello.js';
 import { formatEuro, formatGiorno, cent, euro, leggiImporto, formatNumero } from '../util.js';
 import { leggibile, opzioniChi } from './comuni.js';
 
@@ -236,12 +236,16 @@ function rigaPagamento(ctx, b, p, i) {
   const { metodi } = ctx.dati;
   const nome = nomeMetodo(p.metodo, metodi);
   const padrone = metodi[p.metodo]?.chi || null;
-  const scelto = b.scelte.pagamenti[i] || padrone;
+  // una carta mai vista conta di lei finché la banca non dice altro: nessuna domanda
+  const scelto = b.scelte.pagamenti[i] || padrone || (eCarta(p.metodo) ? 'lei' : null);
+  const nota = padrone ? `di solito di ${ctx.nome(padrone)}`
+    : eCarta(p.metodo) ? `carta nuova: conta di ${ctx.nome('lei')} finché la banca non dice altro`
+      : 'chi ha pagato?';
   return h('li', { class: scelto ? '' : 'nuovo' },
     h('button', { type: 'button', class: 'riga-tocco', onClick: () => modificaPagamento(ctx, b, i) },
       h('div', { class: 'riga-principale' },
         h('span', {}, nome),
-        h('span', { class: 'nota' }, padrone ? `di solito di ${ctx.nome(padrone)}` : SENZA_PADRONE.includes(p.metodo) ? 'chi ha pagato?' : 'carta nuova: di chi è?')),
+        h('span', { class: 'nota' }, nota)),
       h('span', { class: 'importo' }, formatEuro(cent(p.importo)))),
     scelta({
       opzioni: opzioniChi(ctx, { diviso: false, brevi: true }), valore: scelto, etichetta: `Chi ha pagato con ${nome}`, piccola: true,

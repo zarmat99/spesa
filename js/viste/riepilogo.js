@@ -31,18 +31,10 @@ function schedaDaSistemare(ctx) {
   const df = daFare(ctx.dati);
   if (!df.quanti) return null;
   const voci = [];
-  for (const m of df.metodi) {
-    voci.push(h('div', { class: 'da-sistemare-voce' },
-      h('p', {}, h('strong', {}, `Di chi è la carta ${m.nome}?`), ` Usata ${m.volte === 1 ? 'una volta' : `${m.volte} volte`}, ${formatEuro(m.cents)}.`),
-      scelta({
-        opzioni: opzioniChi(ctx, { diviso: false }), valore: null, etichetta: `Di chi è ${m.nome}`,
-        onCambia: (chi) => { ctx.modifica('padroneMetodo', { metodo: m.metodo, chi, nome: m.nome }); messaggio(`${m.nome}: di ${ctx.nome(chi)}`, 'ok'); },
-      })));
-  }
+  // le carte non si chiedono: le verifica la banca. Restano solo i contanti, che la banca non vede.
   for (const x of df.pagamenti) {
-    const tipo = x.pagamento.metodo === 'contanti' ? 'in contanti' : x.pagamento.metodo === 'carta' ? 'con una carta che non ho riconosciuto' : 'con i buoni pasto';
     voci.push(h('div', { class: 'da-sistemare-voce' },
-      h('p', {}, h('strong', {}, `Chi ha pagato ${formatEuro(Math.round(x.pagamento.importo * 100))} ${tipo}?`), ` ${formatGiorno(x.scontrino.data)}.`),
+      h('p', {}, h('strong', {}, `Chi ha pagato ${formatEuro(Math.round(x.pagamento.importo * 100))} in contanti?`), ` ${formatGiorno(x.scontrino.data)}.`),
       scelta({
         opzioni: opzioniChi(ctx, { diviso: false }), valore: null, etichetta: 'Chi ha pagato',
         onCambia: (chi) => ctx.modifica('chiPagamento', { id: x.scontrino.id, indice: x.indice, chi }),
@@ -133,10 +125,13 @@ function schedaSaldo(ctx) {
   } else {
     corpo = [h('p', {}, 'Per fare i conti mancano ancora dei dati: guarda in "Da sistemare".')];
   }
+  const daVerificare = s.daVerificare?.length
+    ? h('p', { class: 'nota' }, `Contati di ${l} finché la banca non dice altro: ${s.daVerificare.map((x) => `${x.nome} (${formatEuro(x.cents)})`).join(', ')}.`)
+    : null;
   return h('section', { class: 'scheda saldo' },
     h('h2', { class: 'titolo-scheda' }, 'Chi deve a chi'),
     h('p', { class: 'nota' }, 'Su tutti gli scontrini, togliendo i soldi già restituiti.'),
-    ...corpo, righePagato);
+    ...corpo, righePagato, daVerificare);
 }
 
 function segnaRimborso(ctx, da, a, cents) {

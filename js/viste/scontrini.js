@@ -1,7 +1,7 @@
 // Elenco degli scontrini e dettaglio di uno scontrino, con chi ha preso cosa e chi ha pagato.
 
 import { h, icona, bottone, apriFoglio, conferma, messaggio, sezione, scelta, pallino } from '../dom.js';
-import { analizzaScontrino, chiRiga, chiPagamento, nomeMetodo } from '../modello.js';
+import { analizzaScontrino, chiRiga, chiPagamento, nomeMetodo, pagamentoDaVerificare } from '../modello.js';
 import { barraParti, legenda } from '../grafici.js';
 import { formatEuro, formatGiorno, formatOra, formatMese, formatQuantita, cent, dataDa } from '../util.js';
 import { leggibile, opzioniChi, vuoto } from './comuni.js';
@@ -84,7 +84,11 @@ export function vistaScontrino(ctx, id) {
     return h('li', {}, h('button', { type: 'button', class: 'riga-tocco', onClick: () => cambiaPagamento(ctx, s, p, i) },
       h('div', { class: 'riga-principale' },
         h('span', {}, nome),
-        h('span', { class: 'nota' }, [p.ora_pos ? `ore ${p.ora_pos}` : null, p.chi ? 'scelto per questo pagamento' : null].filter(Boolean).join(' · '))),
+        h('span', { class: 'nota' }, [
+          p.ora_pos ? `ore ${p.ora_pos}` : null,
+          p.chi ? 'scelto per questo pagamento' : null,
+          pagamentoDaVerificare(p, dati.metodi) ? 'carta nuova: da verificare con la banca' : null,
+        ].filter(Boolean).join(' · '))),
       h('span', { class: 'importo' }, formatEuro(cent(p.importo))),
       h('span', { class: `chip chi-${chi || 'nessuno'}` }, pallino(chi), chi ? ctx.nome(chi) : 'Chi?')));
   })));
