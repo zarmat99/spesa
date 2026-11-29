@@ -38,6 +38,11 @@ export function salvaChi(chi) {
   scriviLocale(CHIAVI.chi, chi || null);
 }
 
+/** Toglie solo la chiave (scaduta o revocata): la copia dei dati e la coda delle modifiche restano. */
+export function dimenticaChiave() {
+  scriviLocale(CHIAVI.token, null);
+}
+
 export async function cancellaTutto() {
   for (const k of Object.values(CHIAVI)) scriviLocale(k, null);
   if (db) { db.close(); db = null; }

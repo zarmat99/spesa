@@ -1,7 +1,7 @@
 // Avvio, navigazione e stato dell'app.
 
 import { h, icona, messaggio, chiudiFoglio } from './dom.js';
-import { Archivio, leggiConfig, salvaConfig, configDaLink } from './archivio.js';
+import { Archivio, leggiConfig, salvaConfig, configDaLink, dimenticaChiave } from './archivio.js';
 import { preparaTooltip, nascondiTip } from './grafici.js';
 import { daFare } from './modello.js';
 import { vistaRiepilogo } from './viste/riepilogo.js';
@@ -134,12 +134,15 @@ export function disegna() {
     el.replaceChildren(h('div', { class: 'attesa-grande' }, h('div', { class: 'girella', 'aria-hidden': 'true' }), h('p', {}, 'Scarico i dati…')));
     return;
   }
-  if (app.errore && !app.archivio?.file.size) {
+  if (app.errore && (!app.archivio?.file.size || app.errore.tipo === 'chiave')) {
+    const chiave = app.errore.tipo === 'chiave';
     el.replaceChildren(h('div', { class: 'vista errore-grande' },
-      h('h1', {}, 'Non riesco a scaricare i dati'),
-      h('p', {}, app.errore.message),
+      h('h1', {}, chiave ? 'La chiave non funziona più' : 'Non riesco a scaricare i dati'),
+      h('p', {}, chiave ? 'Rientra con la password della spesa: prende la chiave nuova.' : app.errore.message),
       h('div', { class: 'azioni' },
-        h('button', { type: 'button', class: 'bottone primario', onClick: () => aggiornaDaGitHub(true) }, 'Riprova'),
+        chiave
+          ? h('button', { type: 'button', class: 'bottone primario', onClick: () => { dimenticaChiave(); location.hash = ''; location.reload(); } }, 'Rientra con la password')
+          : h('button', { type: 'button', class: 'bottone primario', onClick: () => aggiornaDaGitHub(true) }, 'Riprova'),
         h('a', { href: '#/impostazioni', class: 'bottone secondario' }, 'Impostazioni'))));
     return;
   }

@@ -6,6 +6,8 @@ import { formatEuro, formatGiorno, cent } from '../util.js';
 import { salvaChi, cancellaTutto, linkCollegamento, testoFile } from '../archivio.js';
 import { opzioniChi } from './comuni.js';
 import { VERSIONE } from '../versione.js';
+import { leggiChiaveCifrata } from '../cifra.js';
+import { apriPreparaPassword } from './password.js';
 
 export function vistaImpostazioni(ctx) {
   const { dati, archivio, config } = ctx;
@@ -74,6 +76,17 @@ export function vistaImpostazioni(ctx) {
         location.reload();
       }, { tipo: 'pericolo' }))));
 
+  const statoPassword = h('p', { class: 'nota' }, 'Controllo…');
+  leggiChiaveCifrata().then((blob) => {
+    statoPassword.textContent = blob
+      ? `Sui telefoni si entra con la password della spesa (impostata il ${blob.impostato ? formatGiorno(`${blob.impostato}T00:00`, true) : '—'}).`
+      : 'Non c\'è ancora: preparala, così sui telefoni basta la password.';
+  });
+  const accesso = sezione('Password per entrare', h('div', { class: 'scheda' },
+    statoPassword,
+    h('div', { class: 'azioni colonna' },
+      bottone('Prepara o cambia la password', () => apriPreparaPassword(config), { tipo: 'secondario', icona: 'link' }))));
+
   const copiaDati = sezione('Copia dei dati', h('div', { class: 'scheda' },
     h('p', {}, 'Tutti i dati in un file solo, da tenere da parte.'),
     bottone('Scarica la copia', () => {
@@ -90,7 +103,7 @@ export function vistaImpostazioni(ctx) {
     h('p', {}, `Spesa ${VERSIONE}. I dati stanno nel vostro repository privato su GitHub; le immagini degli scontrini si leggono sul telefono e non vengono caricate.`),
     h('p', {}, 'Lettura del testo con Tesseract.js (licenza Apache 2.0). Codici QR con qrcode-generator di Kazuhiko Arase (licenza MIT).')));
 
-  return h('div', { class: 'vista' }, nomi, telefono, carte, rimborsi, collegamento, copiaDati, info);
+  return h('div', { class: 'vista' }, nomi, telefono, carte, rimborsi, accesso, collegamento, copiaDati, info);
 }
 
 export function vistaCollega(ctx) {
@@ -110,6 +123,7 @@ export function vistaCollega(ctx) {
     h('a', { href: '#/impostazioni', class: 'indietro' }, icona('indietro'), 'Impostazioni'),
     h('section', { class: 'scheda' },
       h('h2', { class: 'titolo-scheda' }, 'Collega un altro telefono'),
+      h('p', {}, 'Il modo più semplice: sull\'altro telefono apri l\'app e scrivi la password della spesa. Senza password, usa il codice:'),
       h('ol', { class: 'passi' },
         h('li', {}, 'Mostra il codice qui sotto.'),
         h('li', {}, 'Inquadralo con la fotocamera dell\'altro telefono e apri il link.'),

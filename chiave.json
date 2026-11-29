@@ -1,0 +1,9 @@
+{
+ "versione": 1,
+ "kdf": "PBKDF2-SHA256",
+ "giri": 600000,
+ "sale": "72Sd11R8yIU5wpzZo//BhA==",
+ "iv": "vWRMdXxGhkjo+RFd",
+ "cifrato": "v4qvXi2JebJwhZoYtjPPAjOg5k40H9/QoySibC5Z98BKrl9tFYQxAbjldFJceCPxX+uiJfjnLReCQCofpvxgJczjTr9+UpfwSMnLBwKy8WAQO4HjSznmstThO1y1HQzsU3U1Sx1VgfblVQ1/kyubpQV5SxJzqF/vWZDGrKQq7DCM6FN1IYwEdGRcOTaM8B19MWXWA0vOzKqsug==",
+ "impostato": "2026-11-29"
+}
