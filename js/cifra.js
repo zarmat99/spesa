@@ -62,14 +62,23 @@ export function bitPassword(parole, quante = 5) {
   return Math.floor(bit);
 }
 
-/** Legge chiave.json accanto all'app (sempre dalla rete: cambia quando si cambia password). */
-export async function leggiChiaveCifrata(base = './') {
+/**
+ * Legge chiave.json accanto all'app, sempre dalla rete (anche oltre la cache di GitHub Pages).
+ * { blob } se c'è, { assente: true } se la spesa non è ancora configurata, { errore: true } senza rete.
+ */
+export async function statoChiaveCifrata(base = './') {
   try {
-    const r = await fetch(`${base}chiave.json`, { cache: 'no-store' });
-    if (!r.ok) return null;
+    const r = await fetch(`${base}chiave.json?t=${Date.now()}`, { cache: 'no-store' });
+    if (r.status === 404) return { assente: true };
+    if (!r.ok) return { errore: true };
     const j = await r.json();
-    return j?.cifrato && j?.sale && j?.iv ? j : null;
+    return j?.cifrato && j?.sale && j?.iv ? { blob: j } : { assente: true };
   } catch {
-    return null;
+    return { errore: true };
   }
+}
+
+/** Solo il contenuto di chiave.json, o null. */
+export async function leggiChiaveCifrata(base = './') {
+  return (await statoChiaveCifrata(base)).blob || null;
 }

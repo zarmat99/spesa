@@ -7,7 +7,7 @@ import { salvaChi, cancellaTutto, linkCollegamento, testoFile } from '../archivi
 import { opzioniChi } from './comuni.js';
 import { VERSIONE } from '../versione.js';
 import { leggiChiaveCifrata } from '../cifra.js';
-import { apriPreparaPassword } from './password.js';
+import { apriCambiaPassword } from './password.js';
 
 export function vistaImpostazioni(ctx) {
   const { dati, archivio, config } = ctx;
@@ -80,12 +80,12 @@ export function vistaImpostazioni(ctx) {
   leggiChiaveCifrata().then((blob) => {
     statoPassword.textContent = blob
       ? `Sui telefoni si entra con la password della spesa (impostata il ${blob.impostato ? formatGiorno(`${blob.impostato}T00:00`, true) : '—'}).`
-      : 'Non c\'è ancora: preparala, così sui telefoni basta la password.';
+      : 'Non c\'è ancora: impostala, così sui telefoni basta la password.';
   });
   const accesso = sezione('Password per entrare', h('div', { class: 'scheda' },
     statoPassword,
     h('div', { class: 'azioni colonna' },
-      bottone('Prepara o cambia la password', () => apriPreparaPassword(config), { tipo: 'secondario', icona: 'link' }))));
+      bottone('Cambia la password', () => apriCambiaPassword(config), { tipo: 'secondario', icona: 'link' }))));
 
   const copiaDati = sezione('Copia dei dati', h('div', { class: 'scheda' },
     h('p', {}, 'Tutti i dati in un file solo, da tenere da parte.'),
