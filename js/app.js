@@ -289,10 +289,16 @@ async function avvia() {
 
 function registraServiceWorker() {
   if (!('serviceWorker' in navigator) || location.protocol !== 'https:') return;
+  // Si ricarica solo quando lo chiede chi usa l'app ("tocca per aggiornare"): alla prima apertura
+  // il service worker prende il controllo della pagina, e ricaricare lì cancellerebbe quello che si sta scrivendo.
+  let aggiornamentoChiesto = false;
   navigator.serviceWorker.register('./sw.js').then((reg) => {
     const offri = (sw) => {
-      const b = h('button', { type: 'button', class: 'nuova-versione', onClick: () => sw.postMessage('aggiorna') },
-        icona('aggiorna'), h('span', {}, 'Nuova versione: tocca per aggiornare'));
+      if (document.querySelector('.nuova-versione')) return;
+      const b = h('button', {
+        type: 'button', class: 'nuova-versione',
+        onClick: () => { aggiornamentoChiesto = true; sw.postMessage('aggiorna'); },
+      }, icona('aggiorna'), h('span', {}, 'Nuova versione: tocca per aggiornare'));
       document.body.append(b);
     };
     if (reg.waiting && navigator.serviceWorker.controller) offri(reg.waiting);
@@ -305,7 +311,7 @@ function registraServiceWorker() {
   }).catch(() => {});
   let ricaricato = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (ricaricato) return;
+    if (ricaricato || !aggiornamentoChiesto) return;
     ricaricato = true;
     location.reload();
   });
