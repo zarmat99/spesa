@@ -1,13 +1,12 @@
-// Impostazioni: nomi, carte, rimborsi, collegamento con GitHub, copia dei dati.
+// Impostazioni: nomi, carte, rimborsi; password e chiave e "questo browser" come nell'app Casa; copia dei dati.
 
-import { h, icona, bottone, conferma, messaggio, sezione, scelta, copia } from '../dom.js';
+import { h, icona, bottone, conferma, messaggio, sezione, scelta } from '../dom.js';
 import { nomeMetodo } from '../modello.js';
 import { formatEuro, formatGiorno, cent } from '../util.js';
-import { salvaChi, cancellaTutto, linkCollegamento, testoFile } from '../archivio.js';
+import { salvaChi, salvaConfig, cancellaTutto, testoFile } from '../archivio.js';
 import { opzioniChi } from './comuni.js';
 import { VERSIONE } from '../versione.js';
-import { leggiChiaveCifrata } from '../cifra.js';
-import { apriCambiaPassword } from './password.js';
+import { apriCambiaPassword, apriRinnovaChiave, dataLunga } from './password.js';
 
 export function vistaImpostazioni(ctx) {
   const { dati, archivio, config } = ctx;
@@ -58,34 +57,39 @@ export function vistaImpostazioni(ctx) {
       }, icona('cestino'))))))
     : null;
 
+  // ---- come in Casa: "Password e chiave" e "Questo browser" ----
+  const scadenza = config.scadenza ? `La chiave scade il ${dataLunga(config.scadenza)}.` : 'La chiave non ha una scadenza scritta.';
+  const accesso = sezione('Password e chiave', h('div', { class: 'scheda' },
+    h('p', { class: 'nota' }, scadenza),
+    h('div', { class: 'azioni colonna' },
+      bottone('Cambia la password', () => apriCambiaPassword(config, () => messaggio('Password cambiata.', 'ok')), { tipo: 'secondario' }),
+      bottone('Rinnova la chiave', () => apriRinnovaChiave((nuova) => {
+        Object.assign(config, { token: nuova.token, scadenza: nuova.scadenza || '' });
+        archivio.token = nuova.token;
+        salvaConfig(config);
+        messaggio('Chiave salvata.', 'ok');
+        ctx.ridisegna();
+      }), { tipo: 'secondario' }))));
+
+  const browser = sezione('Questo browser', h('div', { class: 'scheda' },
+    h('div', { class: 'azioni colonna' }, bottone('Scollega questo browser', async () => {
+      if (archivio.inAttesa) {
+        const ok = await conferma({ titolo: 'Ci sono modifiche non salvate', testo: `${archivio.inAttesa} modifiche non sono ancora su GitHub e andrebbero perse. Scollegare lo stesso?`, si: 'Scollega', pericolo: true });
+        if (!ok) return;
+      }
+      await cancellaTutto();
+      location.hash = '';
+      location.reload();
+    }, { tipo: 'pericolo' })),
+    h('p', { class: 'nota' }, 'Toglie la chiave e i dati della spesa da questo browser: per riaprirla serve di nuovo la password. Nei repository non cambia niente.')));
+
   const ultimo = archivio.ultimoAggiornamento ? archivio.ultimoAggiornamento.toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'mai';
-  const collegamento = sezione('Collegamento', h('div', { class: 'scheda' },
+  const sincronia = sezione('Dati', h('div', { class: 'scheda' },
     h('dl', { class: 'dati-tecnici' },
-      h('dt', {}, 'Dati'), h('dd', {}, h('a', { href: `https://github.com/${config.repo}/tree/${config.ramo}/dati`, target: '_blank', rel: 'noopener' }, config.repo)),
+      h('dt', {}, 'Repository'), h('dd', {}, h('a', { href: `https://github.com/${config.repo}/tree/${config.ramo}/dati`, target: '_blank', rel: 'noopener' }, config.repo)),
       h('dt', {}, 'Aggiornati'), h('dd', {}, ultimo),
       h('dt', {}, 'Da salvare'), h('dd', {}, archivio.inAttesa ? `${archivio.inAttesa} modifiche` : 'niente')),
-    h('div', { class: 'azioni colonna' },
-      bottone('Aggiorna adesso', () => ctx.aggiorna(), { tipo: 'secondario', icona: 'aggiorna' }),
-      h('a', { href: '#/collega', class: 'bottone secondario' }, icona('link'), h('span', {}, 'Collega un altro telefono')),
-      bottone('Scollega questo telefono', async () => {
-        const avviso = archivio.inAttesa ? ` Attenzione: ${archivio.inAttesa} modifiche non sono ancora su GitHub e andrebbero perse.` : '';
-        const ok = await conferma({ titolo: 'Scollegare il telefono?', testo: `Tolgo la chiave e la copia dei dati da questo telefono. I dati su GitHub restano.${avviso}`, si: 'Scollega', pericolo: true });
-        if (!ok) return;
-        await cancellaTutto();
-        location.hash = '';
-        location.reload();
-      }, { tipo: 'pericolo' }))));
-
-  const statoPassword = h('p', { class: 'nota' }, 'Controllo…');
-  leggiChiaveCifrata().then((blob) => {
-    statoPassword.textContent = blob
-      ? `Sui telefoni si entra con la password della spesa (impostata il ${blob.impostato ? formatGiorno(`${blob.impostato}T00:00`, true) : '—'}).`
-      : 'Non c\'è ancora: impostala, così sui telefoni basta la password.';
-  });
-  const accesso = sezione('Password per entrare', h('div', { class: 'scheda' },
-    statoPassword,
-    h('div', { class: 'azioni colonna' },
-      bottone('Cambia la password', () => apriCambiaPassword(config), { tipo: 'secondario', icona: 'link' }))));
+    bottone('Aggiorna adesso', () => ctx.aggiorna(), { tipo: 'secondario', icona: 'aggiorna' })));
 
   const copiaDati = sezione('Copia dei dati', h('div', { class: 'scheda' },
     h('p', {}, 'Tutti i dati in un file solo, da tenere da parte.'),
@@ -101,36 +105,7 @@ export function vistaImpostazioni(ctx) {
 
   const info = sezione('Informazioni', h('div', { class: 'scheda testo-piccolo' },
     h('p', {}, `Spesa ${VERSIONE}. I dati stanno nel vostro repository privato su GitHub; le immagini degli scontrini si leggono sul telefono e non vengono caricate.`),
-    h('p', {}, 'Lettura del testo con Tesseract.js (licenza Apache 2.0). Codici QR con qrcode-generator di Kazuhiko Arase (licenza MIT).')));
+    h('p', {}, 'Lettura del testo con Tesseract.js (licenza Apache 2.0).')));
 
-  return h('div', { class: 'vista' }, nomi, telefono, carte, rimborsi, accesso, collegamento, copiaDati, info);
-}
-
-export function vistaCollega(ctx) {
-  const base = location.origin + location.pathname;
-  const link = linkCollegamento(base, ctx.config);
-  const zona = h('div', { class: 'qr', hidden: true });
-  const mostra = bottone('Mostra il codice', async () => {
-    const { default: qrcode } = await import('../../vendor/qrcode/qrcode.mjs');
-    const qr = qrcode(0, 'M');
-    qr.addData(link);
-    qr.make();
-    zona.replaceChildren(h('img', { src: qr.createDataURL(8, 3), alt: 'Codice QR per collegare un altro telefono', width: '260', height: '260' }));
-    zona.hidden = false;
-    mostra.hidden = true;
-  }, { tipo: 'primario' });
-  return h('div', { class: 'vista' },
-    h('a', { href: '#/impostazioni', class: 'indietro' }, icona('indietro'), 'Impostazioni'),
-    h('section', { class: 'scheda' },
-      h('h2', { class: 'titolo-scheda' }, 'Collega un altro telefono'),
-      h('p', {}, 'Il modo più semplice: sull\'altro telefono apri l\'app e scrivi la password della spesa. Senza password, usa il codice:'),
-      h('ol', { class: 'passi' },
-        h('li', {}, 'Mostra il codice qui sotto.'),
-        h('li', {}, 'Inquadralo con la fotocamera dell\'altro telefono e apri il link.'),
-        h('li', {}, 'Sul telefono nuovo: menu del browser → «Aggiungi a schermata Home» (o «Installa app»).')),
-      h('p', { class: 'nota avviso-forte' }, icona('avviso'), 'Il codice contiene la chiave dei vostri dati: mostralo solo al telefono da collegare.'),
-      mostra, zona,
-      h('div', { class: 'azioni' }, bottone('Copia il link', async () => {
-        messaggio(await copia(link) ? 'Link copiato: mandalo solo all\'altro telefono' : 'Non riesco a copiare', 'info', 4500);
-      }, { tipo: 'secondario', icona: 'copia' }))));
+  return h('div', { class: 'vista' }, nomi, telefono, carte, rimborsi, accesso, browser, sincronia, copiaDati, info);
 }

@@ -23,6 +23,10 @@
   --attenzione-sfondo: #fff3dc;
   --errore-testo: #a3221d;
   --errore-sfondo: #fdeceb;
+  --comando: #ececee;
+  --bordo-campo: #d2d0ca;
+  --link: #0a5fd6;
+  --rosso: #d70015;
   --raggio: 16px;
   --altezza-barra: 62px;
   --ombra-foglio: 0 -8px 32px rgba(0, 0, 0, 0.12);
@@ -52,6 +56,10 @@
     --errore-testo: #ff9c95;
     --errore-sfondo: #3d1614;
     --ombra-foglio: 0 -8px 32px rgba(0, 0, 0, 0.5);
+    --comando: #2c2c2e;
+    --bordo-campo: #48484a;
+    --link: #4da3ff;
+    --rosso: #ff6961;
   }
 }
 
@@ -458,16 +466,15 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 .dati-tecnici dt { color: var(--testo-2); }
 .dati-tecnici dd { margin: 0; overflow-wrap: anywhere; }
 
-.password-generata {
-  font: 600 20px/1.4 ui-monospace, "Cascadia Mono", Consolas, monospace;
-  padding: 14px 16px; border-radius: 12px; background: var(--superficie-2);
-  overflow-wrap: anywhere; user-select: all; letter-spacing: 0.01em;
-}
-.benvenuto .scheda > .etichetta-campo { margin-top: 4px; }
-.benvenuto-corpo { display: grid; gap: 16px; }
 .attesa-piccola { display: grid; justify-items: center; padding: 32px 0; }
-.qr { display: grid; justify-items: center; padding: 12px 0; }
-.qr img { width: min(260px, 80vw); height: auto; image-rendering: pixelated; border-radius: 8px; background: #fff; padding: 8px; }
+
+/* ---------- fogli della chiave e della password (logica di Casa, aspetto di Spesa) ---------- */
+
+.foglio-chiave { gap: 10px; }
+.foglio-chiave .titolo-scheda { margin-bottom: 0; }
+.foglio-chiave a { color: var(--link); font-weight: 600; }
+.foglio-chiave .bottone.grande { margin-top: 4px; }
+
 .avviso-forte { display: flex; gap: 8px; align-items: flex-start; color: var(--attenzione-testo); background: var(--attenzione-sfondo); padding: 10px 12px; border-radius: 10px; margin: 4px 0 12px; }
 
 @media (min-width: 560px) {

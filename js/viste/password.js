@@ -1,13 +1,15 @@
-// Accesso con password, come nell'app Casa.
-// Una volta sola, dal PC: si incolla la chiave di GitHub e si sceglie la password della spesa;
-// la chiave viene salvata cifrata con la password in chiave.json, accanto all'app.
-// Sui telefoni poi basta la password: ognuno se la ricorda.
+// Password della spesa: stessa logica, stessi fogli e stessi testi dell'app Casa.
+//  - "Configura la spesa": una volta sola, dal PC. Chiave di GitHub + password: la chiave resta salvata
+//    solo cifrata con la password (chiave.json, accanto all'app).
+//  - "La spesa è privata": sui telefoni basta la password; il telefono se la ricorda.
+//  - Impostazioni: "Cambia la password", "Rinnova la chiave", "Scollega questo browser".
 
-import { h, icona, bottone, apriFoglio, messaggio, copia } from '../dom.js';
-import { cifra, decifra, generaPassword, normalizzaPassword } from '../cifra.js';
+import { h, apriFoglio, icona } from '../dom.js';
+import { cifra, decifra } from '../cifra.js';
 import { testoFile, Archivio } from '../archivio.js';
 
-const MINIMO = 10;
+export const MINIMO = 10;
+const REGOLA = `almeno ${MINIMO} caratteri; meglio una frase di parole a caso`;
 
 /** Dove sta l'app su GitHub: utente.github.io/repo/ -> utente/repo. */
 export function repoApp() {
@@ -24,205 +26,223 @@ export function repoDati() {
   return app ? `${app}-dati` : '';
 }
 
-/** Link per creare la chiave su GitHub, con i campi già compilati. */
-export function linkNuovaChiave() {
-  const [utente = '', app = 'spesa'] = (repoApp() || '').split('/');
-  return 'https://github.com/settings/personal-access-tokens/new'
-    + `?name=${encodeURIComponent('Spesa')}`
-    + `&description=${encodeURIComponent(`App Spesa: dati in ${app}-dati, password in ${app}`)}`
-    + `${utente ? `&target_name=${encodeURIComponent(utente)}` : ''}&expires_in=none&contents=write`;
+const nomi = () => {
+  const app = (repoApp() || 'utente/spesa').split('/')[1];
+  return { app, dati: `${app}-dati` };
+};
+
+/** Giorni da oggi a una data "AAAA-MM-GG" (negativi se è passata), come in Casa. */
+export function giorniA(data) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(data || '')) return null;
+  const oggi = new Date().toISOString().slice(0, 10);
+  return Math.round((new Date(`${data}T12:00:00`) - new Date(`${oggi}T12:00:00`)) / 864e5);
 }
 
-function campoSegreto(id, attributi = {}, etichettaOcchio = 'Mostra la password') {
-  const campo = h('input', { id, type: 'password', autocapitalize: 'none', spellcheck: 'false', autocomplete: 'off', ...attributi });
-  const occhio = h('button', {
-    type: 'button', class: 'bottone-icona', 'aria-label': etichettaOcchio, 'aria-pressed': 'false',
-    onClick: () => {
-      const vede = campo.type === 'text';
-      campo.type = vede ? 'password' : 'text';
-      occhio.setAttribute('aria-pressed', vede ? 'false' : 'true');
+export function dataLunga(data) {
+  return new Date(`${data}T12:00:00`).toLocaleDateString('it-IT', { day: 'numeric', month: 'long', year: 'numeric' });
+}
+
+/** Messaggio d'errore come in Casa, a partire dallo stato HTTP o dal tipo di errore. */
+export function messaggioErrore(e, cosa = 'dati') {
+  const { app, dati } = nomi();
+  const stato = e?.stato ?? ({ chiave: 401, permessi: 403, 'non-trovato': 404 })[e?.tipo];
+  if (e instanceof TypeError || e?.tipo === 'rete' || !navigator.onLine) return 'Sei offline: riprova quando c\'è rete.';
+  if (stato === 401) return 'La chiave non è valida o è scaduta.';
+  if (stato === 403) return `La chiave non ha il permesso di scrivere (Contents: Read and write, su ${app} e ${dati}).`;
+  if (stato === 404) return cosa === 'app' ? `La chiave non vede i repository ${app} e ${dati}.` : `La chiave non vede il repository ${dati}.`;
+  return e?.message || 'Qualcosa è andato storto.';
+}
+
+// ---------- pezzi dei fogli (aspetto di Spesa, logica di Casa) ----------
+
+/** Etichetta e campo; quelli delle password hanno l'occhio per vedere cosa si scrive. */
+function campo(id, etichetta, tipo = 'password', attributi = {}) {
+  const input = h('input', { id, type: tipo, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', ...attributi });
+  let corpo = input;
+  if (tipo === 'password') {
+    const occhio = h('button', {
+      type: 'button', class: 'bottone-icona', 'aria-label': 'Mostra', 'aria-pressed': 'false',
+      onClick: () => {
+        const vede = input.type === 'text';
+        input.type = vede ? 'password' : 'text';
+        occhio.setAttribute('aria-pressed', vede ? 'false' : 'true');
+      },
+    }, icona('occhio'));
+    corpo = h('div', { class: 'campo-con-bottone' }, input, occhio);
+  }
+  return { input, elemento: h('div', { class: 'modulo' }, h('label', { for: id }, etichetta), corpo) };
+}
+
+function testata(titolo) {
+  return h('h2', { class: 'titolo-scheda' }, titolo);
+}
+
+/** Pulsante principale che mostra "Salvo…"/"Controllo…" mentre lavora, e un paragrafo per gli errori. */
+function azione(testo) {
+  const errore = h('p', { class: 'esito', role: 'alert', hidden: true });
+  const bottone = h('button', { type: 'submit', class: 'bottone primario grande' }, testo);
+  return {
+    errore, bottone,
+    occupato: (t) => { bottone.disabled = true; bottone.textContent = t; errore.hidden = true; },
+    sbaglio: (msg, campoDaSelezionare) => {
+      errore.textContent = msg;
+      errore.hidden = false;
+      bottone.disabled = false;
+      bottone.textContent = testo;
+      campoDaSelezionare?.select();
     },
-  }, icona('occhio'));
-  return { campo, involucro: h('div', { class: 'campo-con-bottone' }, campo, occhio) };
+  };
 }
 
-// ---------- entrare con la password ----------
+// ---------- chiave.json ----------
 
-/** Modulo "Entra": la password apre chiave.json e collega il telefono. */
-export function moduloEntra({ blob, collega, sceltaChi }) {
-  const { campo, involucro } = campoSegreto('password-spesa', { autocomplete: 'current-password', placeholder: 'la password della spesa' });
-  const esito = h('p', { class: 'esito', role: 'alert' });
-  const entra = h('button', { type: 'submit', class: 'bottone primario grande' }, 'Entra');
-  return h('form', {
-    class: 'modulo',
-    onSubmit: async (e) => {
-      e.preventDefault();
-      if (!campo.value.trim()) { esito.textContent = 'Scrivi la password.'; return; }
-      entra.disabled = true;
-      entra.textContent = 'Controllo…';
-      esito.textContent = '';
-      try {
-        const segreto = await decifra(blob, campo.value);
-        if (!segreto?.t) throw new Error('Password sbagliata.');
-        await collega({ token: segreto.t, repo: segreto.r, ramo: segreto.b || 'main', chi: sceltaChi() });
-      } catch (err) {
-        esito.textContent = err.message || 'Non funziona.';
-        entra.disabled = false;
-        entra.textContent = 'Entra';
-      }
-    },
-  },
-  // il gestore delle password del telefono la può ricordare (utente "Spesa")
-  h('input', { type: 'text', name: 'username', autocomplete: 'username', value: 'Spesa', hidden: true, 'aria-hidden': 'true', tabindex: '-1' }),
-  h('label', { for: 'password-spesa' }, 'Password della spesa'), involucro, esito, entra);
-}
-
-// ---------- salvare la chiave cifrata ----------
-
-/** Scrive chiave.json nel repository dell'app: la chiave deve poterci scrivere (come in Casa). */
+/** Scrive chiave.json (la chiave cifrata) nel repository dell'app. */
 async function salvaChiaveCifrata(token, contenuto) {
   const repo = repoApp();
-  if (!repo) throw new Error('La password si imposta dall\'app pubblicata su GitHub Pages.');
+  if (!repo) throw new Error('La spesa si configura dall\'app pubblicata su GitHub Pages.');
   const url = `https://api.github.com/repos/${repo}/contents/chiave.json`;
   const intestazioni = { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
-  const g = await fetch(`${url}?ref=main`, { headers: intestazioni, cache: 'no-store' }).catch(() => null);
-  if (!g) throw new Error('Sei senza rete.');
+  const g = await fetch(`${url}?ref=main`, { headers: intestazioni, cache: 'no-store' });
   let sha;
   if (g.ok) sha = (await g.json()).sha;
-  else if (g.status === 401) throw new Error('La chiave di GitHub non funziona.');
-  const testo = testoFile(contenuto);
+  else if (g.status !== 404) throw Object.assign(new Error(`errore ${g.status}`), { stato: g.status });
   const p = await fetch(url, {
     method: 'PUT',
     headers: { ...intestazioni, 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      message: 'Password della spesa: chiave di GitHub cifrata',
-      content: btoa(String.fromCharCode(...new TextEncoder().encode(testo))),
+      message: 'La chiave per entrare nella spesa (cifrata con la password della spesa)',
+      content: btoa(String.fromCharCode(...new TextEncoder().encode(testoFile(contenuto)))),
       branch: 'main',
       ...(sha ? { sha } : {}),
     }),
-  }).catch(() => null);
-  if (!p) throw new Error('Sei senza rete.');
-  if (p.status === 403 || p.status === 404) {
-    throw new Error(`Questa chiave non può scrivere in ${repo}. Su GitHub, nella chiave, scegli tutti e due i repository: ${repo.split('/')[1]} e ${repo.split('/')[1]}-dati, con «Contents: Read and write».`);
-  }
-  if (!p.ok) throw new Error(`GitHub ha risposto con un errore (${p.status}).`);
+  });
+  if (!p.ok) throw Object.assign(new Error(`errore ${p.status}`), { stato: p.status });
 }
 
-// ---------- scegliere la password ----------
-
-/**
- * Campi "password" e "ripeti", con il pulsante che ne propone una a caso.
- * Restituisce { elemento, leggi() } dove leggi() lancia un errore se non va.
- */
-async function sceltaPassword() {
-  const { PAROLE } = await import('../parole.js');
-  const nuova = campoSegreto('password-nuova', { autocomplete: 'new-password', placeholder: `almeno ${MINIMO} caratteri` });
-  const ripeti = campoSegreto('password-ripeti', { autocomplete: 'new-password' });
-  const proposta = h('p', { class: 'nota', 'aria-live': 'polite' });
-  const elemento = h('div', { class: 'modulo' },
-    h('label', { for: 'password-nuova' }, `Password della spesa (almeno ${MINIMO} caratteri; meglio una frase di parole a caso)`),
-    nuova.involucro,
-    h('label', { for: 'password-ripeti' }, 'Ripeti la password'),
-    ripeti.involucro,
-    h('div', { class: 'azioni fuori' }, bottone('Proponimene una', () => {
-      const p = generaPassword(PAROLE);
-      nuova.campo.value = p;
-      ripeti.campo.value = p;
-      nuova.campo.type = 'text';
-      ripeti.campo.type = 'text';
-      proposta.textContent = 'Proposta: cinque parole a caso. Puoi cambiarla come vuoi. Segnatela.';
-    }, { tipo: 'testo', icona: 'aggiorna' })),
-    proposta);
-  const leggi = () => {
-    const p = nuova.campo.value;
-    if (normalizzaPassword(p).length < MINIMO) throw new Error(`La password deve avere almeno ${MINIMO} caratteri.`);
-    if (normalizzaPassword(p) !== normalizzaPassword(ripeti.campo.value)) throw new Error('Le due password non sono uguali.');
-    return p;
-  };
-  return { elemento, leggi };
-}
-
-/** Cifra la chiave con la password, controlla e salva chiave.json. */
-async function cifraESalva(config, password) {
-  const blob = await cifra({ t: config.token, r: config.repo, b: config.ramo || 'main' }, password);
-  const prova = await decifra(blob, password);
-  if (prova?.t !== config.token) throw new Error('Controllo della cifratura non riuscito.');
+async function cifraESalva(config, password, scadenza) {
+  const blob = await cifra({ t: config.token, r: config.repo, b: config.ramo || 'main' }, password, { scadenza: scadenza || '' });
+  if ((await decifra(blob, password))?.t !== config.token) throw new Error('Controllo della cifratura non riuscito.');
   await salvaChiaveCifrata(config.token, blob);
 }
 
-/** Schermata "Configura la spesa": si fa una volta sola, dal PC (come in Casa). */
-export async function moduloConfigura({ collega, sceltaChi }) {
-  const chiave = campoSegreto('chiave', { placeholder: 'github_pat_…' }, 'Mostra la chiave');
-  const password = await sceltaPassword();
-  const esito = h('p', { class: 'esito', role: 'alert' });
-  const salva = h('button', { type: 'submit', class: 'bottone primario grande' }, 'Salva ed entra');
-  const app = (repoApp() || 'utente/spesa').split('/')[1];
+// ---------- i fogli ----------
+
+/**
+ * "Configura la spesa" (o "Rinnova la chiave" dalle impostazioni).
+ * alFinire({ token, repo, ramo, scadenza }) quando la chiave è salvata.
+ */
+export function foglioConfigura({ rinnova = false, chiudi = null, alFinire }) {
+  const { app, dati } = nomi();
+  const chiave = campo('d-chiave', `Chiave (Contents in lettura e scrittura, su ${app} e ${dati})`);
+  const scadenza = campo('d-scadenza', 'La chiave scade il', 'date');
+  const nuova = campo('d-nuova', `Password della spesa (${REGOLA})`, 'password', { autocomplete: 'new-password' });
+  const ripeti = campo('d-ripeti', 'Ripeti la password', 'password', { autocomplete: 'new-password' });
+  const a = azione(rinnova ? 'Salva' : 'Configura e apri la spesa');
   return h('form', {
-    class: 'modulo',
+    class: 'modulo foglio-chiave',
     onSubmit: async (e) => {
       e.preventDefault();
-      esito.textContent = '';
+      const token = chiave.input.value.trim();
+      const password = nuova.input.value;
+      if (!token) return a.sbaglio('Manca la chiave.');
+      if (password.length < MINIMO) return a.sbaglio(`La password deve avere almeno ${MINIMO} caratteri.`);
+      if (password !== ripeti.input.value) return a.sbaglio('Le due password non sono uguali.');
+      a.occupato('Salvo…');
+      const config = { token, repo: repoDati(), ramo: 'main', scadenza: scadenza.input.value || '' };
       try {
-        const token = chiave.campo.value.trim();
-        if (!token) throw new Error('Incolla la chiave di GitHub.');
-        const p = password.leggi();
-        salva.disabled = true;
-        salva.textContent = 'Controllo la chiave…';
-        const config = { token, repo: repoDati(), ramo: 'main' };
         await new Archivio(config).verifica();
-        salva.textContent = 'Cifro e salvo…';
-        await cifraESalva(config, p);
-        await collega({ ...config, chi: sceltaChi() });
-        messaggio('Fatto: da adesso sui telefoni basta la password', 'ok', 6000);
       } catch (err) {
-        esito.textContent = err.message || 'Non funziona.';
-        salva.disabled = false;
-        salva.textContent = 'Salva ed entra';
+        return a.sbaglio(messaggioErrore(err, 'dati'));
       }
+      try {
+        await cifraESalva(config, password, config.scadenza);
+      } catch (err) {
+        return a.sbaglio(messaggioErrore(err, 'app'));
+      }
+      return alFinire(config);
     },
   },
-  h('ol', { class: 'passi' },
-    h('li', {}, h('a', { href: linkNuovaChiave(), target: '_blank', rel: 'noopener' }, 'Crea la chiave su GitHub'),
-      ' (o usa quella che hai): in «Repository access» scegli «Only select repositories» e poi ', h('strong', {}, app), ' e ', h('strong', {}, `${app}-dati`), '. «Contents: Read and write» è già scelto.'),
-    h('li', {}, 'Incolla la chiave qui sotto e scegli la password della spesa.')),
-  h('label', { for: 'chiave' }, `Chiave di GitHub (Contents in lettura e scrittura su ${app} e ${app}-dati)`),
-  chiave.involucro,
-  password.elemento,
-  esito, salva);
+  rinnova ? null : testata('Configura la spesa'),
+  h('p', { class: 'nota' }, 'Si fa una volta sola, dal PC. Incolla la chiave creata su ',
+    h('a', { href: 'https://github.com/settings/personal-access-tokens/new', target: '_blank', rel: 'noopener' }, 'GitHub'),
+    ' e scegli la password della spesa: la chiave resta salvata solo cifrata con la password. Sui telefoni poi basta la password.'),
+  chiave.elemento, scadenza.elemento, nuova.elemento, ripeti.elemento,
+  a.errore, a.bottone);
 }
 
-/** Foglio "Cambia la password" (Impostazioni): stessa chiave, password nuova. */
-export async function apriCambiaPassword(config) {
-  const password = await sceltaPassword();
+/**
+ * "La spesa è privata": la password apre chiave.json.
+ * alFinire({ token, repo, ramo, scadenza }) se la password è giusta; dimenticata() per configurare di nuovo.
+ */
+export function foglioPrivata({ blob, alFinire, dimenticata }) {
+  const password = campo('d-password', 'Password', 'password', { autocomplete: 'current-password' });
+  const a = azione('Apri la spesa');
+  const modulo = h('form', {
+    class: 'modulo foglio-chiave',
+    onSubmit: async (e) => {
+      e.preventDefault();
+      const p = password.input.value;
+      if (!p) return undefined;
+      a.occupato('Controllo…');
+      const segreto = await decifra(blob, p);
+      if (!segreto?.t) return a.sbaglio('Password sbagliata.', password.input);
+      const config = { token: segreto.t, repo: segreto.r, ramo: segreto.b || 'main', scadenza: blob.scadenza || '' };
+      try {
+        await new Archivio(config).verifica();
+      } catch (err) {
+        return a.sbaglio(messaggioErrore(err, 'dati'));
+      }
+      return alFinire(config);
+    },
+  },
+  testata('La spesa è privata'),
+  h('p', { class: 'nota' }, 'Scrivi la password della spesa: questo telefono se la ricorda.'),
+  // il gestore delle password del telefono la può ricordare (utente "Spesa")
+  h('input', { type: 'text', name: 'username', autocomplete: 'username', value: 'Spesa', hidden: true, 'aria-hidden': 'true', tabindex: '-1' }),
+  password.elemento,
+  a.errore, a.bottone,
+  h('p', { class: 'nota piccola' }, 'Hai dimenticato la password? ',
+    h('a', { href: '#', onClick: (e) => { e.preventDefault(); dimenticata(); } }, 'Configura di nuovo con la chiave'), '.'));
+  setTimeout(() => password.input.focus(), 50);
+  return modulo;
+}
+
+/** "Cambia la password" (impostazioni): stessa chiave, password nuova. */
+export function apriCambiaPassword(config, alFinire) {
   apriFoglio({
     titolo: 'Cambia la password',
     contenuto: (chiudi) => {
-      const esito = h('p', { class: 'esito', role: 'alert' });
-      const salva = h('button', { type: 'submit', class: 'bottone primario grande' }, 'Salva la password');
+      const nuova = campo('d-nuova', `Nuova password (${REGOLA})`, 'password', { autocomplete: 'new-password' });
+      const ripeti = campo('d-ripeti', 'Ripeti la nuova password', 'password', { autocomplete: 'new-password' });
+      const a = azione('Cambia la password');
       return h('form', {
-        class: 'modulo',
+        class: 'modulo foglio-chiave',
         onSubmit: async (e) => {
           e.preventDefault();
-          esito.textContent = '';
+          const password = nuova.input.value;
+          if (password.length < MINIMO) return a.sbaglio(`La password deve avere almeno ${MINIMO} caratteri.`);
+          if (password !== ripeti.input.value) return a.sbaglio('Le due password non sono uguali.');
+          if (!config?.token) return a.sbaglio('Questo browser non ha la chiave: riaprilo con la password.');
+          a.occupato('Salvo…');
           try {
-            const p = password.leggi();
-            salva.disabled = true;
-            salva.textContent = 'Cifro e salvo…';
-            await cifraESalva(config, p);
-            chiudi();
-            messaggio('Password cambiata: sui telefoni nuovi vale quella nuova', 'ok', 6000);
+            await cifraESalva(config, password, config.scadenza);
           } catch (err) {
-            esito.textContent = err.message;
-            salva.disabled = false;
-            salva.textContent = 'Salva la password';
+            return a.sbaglio(messaggioErrore(err, 'app'));
           }
+          chiudi();
+          return alFinire?.();
         },
       },
-      h('p', {}, 'La chiave di GitHub resta la stessa: cambia solo la password che la apre. I telefoni già collegati non se ne accorgono.'),
-      password.elemento, esito, salva,
-      h('div', { class: 'azioni fuori' }, bottone('Copia la password', async () => {
-        try { messaggio(await copia(password.leggi()) ? 'Password copiata' : 'Non riesco a copiare'); } catch (err) { messaggio(err.message, 'errore'); }
-      }, { tipo: 'testo', icona: 'copia' })));
+      h('p', { class: 'nota' }, 'La nuova password vale per tutti: gli altri telefoni che sono già aperti restano aperti; quelli nuovi la chiederanno.'),
+      nuova.elemento, ripeti.elemento, a.errore, a.bottone);
     },
+  });
+}
+
+/** "Rinnova la chiave" (impostazioni): lo stesso foglio di "Configura la spesa", con la X per chiudere. */
+export function apriRinnovaChiave(alFinire) {
+  apriFoglio({
+    titolo: 'Rinnova la chiave',
+    contenuto: (chiudi) => foglioConfigura({ rinnova: true, chiudi, alFinire: (config) => { chiudi(); alFinire(config); } }),
   });
 }

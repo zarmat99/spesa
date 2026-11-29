@@ -1,7 +1,7 @@
 // Avvio, navigazione e stato dell'app.
 
 import { h, icona, messaggio, chiudiFoglio } from './dom.js';
-import { Archivio, leggiConfig, salvaConfig, configDaLink, dimenticaChiave } from './archivio.js';
+import { Archivio, leggiConfig, salvaConfig, dimenticaChiave, leggiChi } from './archivio.js';
 import { preparaTooltip, nascondiTip } from './grafici.js';
 import { daFare } from './modello.js';
 import { vistaRiepilogo } from './viste/riepilogo.js';
@@ -9,8 +9,9 @@ import { vistaTipica } from './viste/tipica.js';
 import { vistaScontrini, vistaScontrino } from './viste/scontrini.js';
 import { vistaProdotti } from './viste/prodotti.js';
 import { vistaAggiungi } from './viste/aggiungi.js';
-import { vistaImpostazioni, vistaCollega } from './viste/impostazioni.js';
+import { vistaImpostazioni } from './viste/impostazioni.js';
 import { vistaBenvenuto } from './viste/benvenuto.js';
+import { giorniA } from './viste/password.js';
 
 const app = {
   archivio: null,
@@ -84,7 +85,7 @@ const PAGINE = [
 function rottaAttuale() {
   const r = location.hash || '#/';
   if (r.startsWith('#/scontrino/')) return { nome: 'scontrino', id: decodeURIComponent(r.slice('#/scontrino/'.length)), pagina: '#/scontrini' };
-  const nomi = { '#/': 'riepilogo', '#/tipica': 'tipica', '#/aggiungi': 'aggiungi', '#/scontrini': 'scontrini', '#/prodotti': 'prodotti', '#/impostazioni': 'impostazioni', '#/collega': 'collega' };
+  const nomi = { '#/': 'riepilogo', '#/tipica': 'tipica', '#/aggiungi': 'aggiungi', '#/scontrini': 'scontrini', '#/prodotti': 'prodotti', '#/impostazioni': 'impostazioni' };
   return { nome: nomi[r] || 'riepilogo', pagina: nomi[r] ? r : '#/' };
 }
 
@@ -134,15 +135,12 @@ export function disegna() {
     el.replaceChildren(h('div', { class: 'attesa-grande' }, h('div', { class: 'girella', 'aria-hidden': 'true' }), h('p', {}, 'Scarico i dati…')));
     return;
   }
-  if (app.errore && (!app.archivio?.file.size || app.errore.tipo === 'chiave')) {
-    const chiave = app.errore.tipo === 'chiave';
+  if (app.errore && !app.archivio?.file.size) {
     el.replaceChildren(h('div', { class: 'vista errore-grande' },
-      h('h1', {}, chiave ? 'La chiave non funziona più' : 'Non riesco a scaricare i dati'),
-      h('p', {}, chiave ? 'Rientra con la password della spesa: prende la chiave nuova.' : app.errore.message),
+      h('h1', {}, 'Non riesco a scaricare i dati'),
+      h('p', {}, app.errore.message),
       h('div', { class: 'azioni' },
-        chiave
-          ? h('button', { type: 'button', class: 'bottone primario', onClick: () => { dimenticaChiave(); location.hash = ''; location.reload(); } }, 'Rientra con la password')
-          : h('button', { type: 'button', class: 'bottone primario', onClick: () => aggiornaDaGitHub(true) }, 'Riprova'),
+        h('button', { type: 'button', class: 'bottone primario', onClick: () => aggiornaDaGitHub(true) }, 'Riprova'),
         h('a', { href: '#/impostazioni', class: 'bottone secondario' }, 'Impostazioni'))));
     return;
   }
@@ -157,7 +155,6 @@ export function disegna() {
     case 'prodotti': titolo = 'Prodotti'; vista = vistaProdotti(ctx); break;
     case 'aggiungi': titolo = 'Aggiungi'; vista = vistaAggiungi(ctx); break;
     case 'impostazioni': titolo = 'Impostazioni'; vista = vistaImpostazioni(ctx); break;
-    case 'collega': titolo = 'Collega un telefono'; vista = vistaCollega(ctx); break;
     default: titolo = 'Spesa'; vista = vistaRiepilogo(ctx);
   }
   const stessa = app.rottaPrecedente === location.hash;
@@ -185,14 +182,35 @@ async function aggiornaDaGitHub(avvisa = false) {
     if (app.archivio.inAttesa) app.archivio.svuota().catch(() => {});
     if (avvisa) messaggio('Dati aggiornati', 'ok');
   } catch (e) {
+    // come in Casa: chiave non valida (401) o che non vede più i dati (404) -> si torna alla password
+    if (e.tipo === 'chiave' || e.tipo === 'non-trovato') {
+      tornaAllIngresso();
+      return;
+    }
     app.errore = e;
     app.stato = 'errore';
     app.archivio.ultimoErrore = e;
     if (avvisa || !app.archivio.file.size) messaggio(e.message, 'errore', 6000);
   } finally {
     app.caricamento = false;
-    disegna();
+    if (app.config) disegna();
   }
+}
+
+function tornaAllIngresso() {
+  dimenticaChiave();
+  app.config = null;
+  app.archivio = null;
+  app.errore = null;
+  history.replaceState(null, '', location.pathname + location.search);
+  disegna();
+}
+
+/** Come in Casa: avviso quando la chiave scade entro 7 giorni (o è già scaduta). */
+function avvisoScadenza(config) {
+  const g = giorniA(config?.scadenza);
+  if (g === null || g > 7) return;
+  messaggio(g < 0 ? 'La chiave è scaduta: rinnovala nelle impostazioni.' : `La chiave scade ${g ? `tra ${g} giorni` : 'oggi'}: rinnovala nelle impostazioni.`, 'info', 8000);
 }
 
 /**
@@ -232,13 +250,13 @@ async function avviaArchivio(config) {
   await aggiornaDaGitHub(false);
 }
 
-/** Collega questo telefono con una chiave nuova (dal benvenuto o da un link). */
+/** Entrata riuscita (password giusta o spesa appena configurata): la chiave resta su questo telefono. */
 async function collegaNuovo(config) {
-  const prova = new Archivio(config);
-  await prova.verifica(); // lancia ErroreArchivio se qualcosa non va
-  salvaConfig(config);
-  await avviaArchivio(config);
+  const completa = { ...config, chi: leggiChi() };
+  salvaConfig(completa);
   location.hash = '#/';
+  await avviaArchivio(completa);
+  avvisoScadenza(completa);
 }
 
 // ---------- avvio ----------
@@ -246,29 +264,6 @@ async function collegaNuovo(config) {
 async function avvia() {
   preparaTooltip();
   window.addEventListener('hashchange', () => disegna());
-
-  // collegamento da link o QR: la chiave è nel frammento, la tolgo subito dall'indirizzo
-  const daLink = configDaLink(location.hash);
-  if (daLink) {
-    history.replaceState(null, '', location.pathname + location.search);
-    const precedente = leggiConfig();
-    try {
-      const prova = new Archivio(daLink);
-      await prova.verifica();
-      salvaConfig({ ...daLink, chi: precedente?.chi || '' });
-      messaggio('Telefono collegato', 'ok');
-    } catch (e) {
-      messaggio(`Il link non funziona: ${e.message}`, 'errore', 8000);
-    }
-  }
-
-  const config = leggiConfig();
-  if (!config) {
-    app.config = null;
-    disegna();
-    return;
-  }
-  await avviaArchivio(config);
 
   document.addEventListener('visibilitychange', () => {
     if (!app.archivio) return;
@@ -280,9 +275,19 @@ async function avvia() {
     }
   });
   window.addEventListener('online', () => {
-    if (app.archivio?.inAttesa) app.archivio.svuota().catch(() => {});
+    if (!app.archivio) return;
+    if (app.archivio.inAttesa) app.archivio.svuota().catch(() => {});
     aggiornaDaGitHub(false);
   });
+
+  const config = leggiConfig();
+  if (!config) {
+    app.config = null;
+    disegna();
+    return;
+  }
+  await avviaArchivio(config);
+  avvisoScadenza(config);
 }
 
 // ---------- aggiornamenti dell'app (service worker) ----------

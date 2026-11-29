@@ -116,7 +116,7 @@ export function bottone(testo, onClick, { tipo = 'secondario', icona: ic = null,
 let foglioAperto = null;
 
 /** Foglio che sale dal basso. Restituisce una funzione per chiuderlo. */
-export function apriFoglio({ titolo, contenuto, alChiudere }) {
+export function apriFoglio({ titolo, contenuto, alChiudere, classe = '', senzaTestata = false }) {
   chiudiFoglio();
   const precedente = document.activeElement;
   const chiudi = () => {
@@ -130,8 +130,8 @@ export function apriFoglio({ titolo, contenuto, alChiudere }) {
     alChiudere?.();
   };
   const tasti = (e) => { if (e.key === 'Escape') chiudi(); };
-  const pannello = h('div', { class: 'foglio', role: 'dialog', 'aria-modal': 'true', 'aria-label': titolo },
-    h('div', { class: 'foglio-testa' },
+  const pannello = h('div', { class: `foglio ${classe}`, role: 'dialog', 'aria-modal': 'true', 'aria-label': titolo },
+    senzaTestata ? null : h('div', { class: 'foglio-testa' },
       h('h2', {}, titolo),
       h('button', { type: 'button', class: 'bottone-icona', 'aria-label': 'Chiudi', onClick: chiudi }, icona('chiudi'))),
     h('div', { class: 'foglio-corpo' }, typeof contenuto === 'function' ? contenuto(chiudi) : contenuto));
@@ -141,8 +141,8 @@ export function apriFoglio({ titolo, contenuto, alChiudere }) {
   document.addEventListener('keydown', tasti);
   foglioAperto = involucro;
   requestAnimationFrame(() => {
-    const primo = pannello.querySelector('[autofocus], .foglio-corpo button, .foglio-corpo input, .foglio-corpo select');
-    (primo || pannello.querySelector('.bottone-icona')).focus({ preventScroll: true });
+    const primo = pannello.querySelector('[autofocus], .foglio-corpo input:not([hidden]), .foglio-corpo button, .foglio-corpo select');
+    (primo || pannello.querySelector('.bottone-icona, .chiudi'))?.focus({ preventScroll: true });
   });
   involucro.chiudi = chiudi;
   return chiudi;

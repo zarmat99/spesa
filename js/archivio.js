@@ -7,7 +7,7 @@ import { applica, fileDi, fileVuoto, messaggio } from './modifiche.js';
 const API = 'https://api.github.com';
 const CARTELLA = 'dati';
 const FILE_FISSI = ['impostazioni.json', 'regole.json', 'catalogo.json', 'pagamenti.json'];
-const CHIAVI = { token: 'spesa:token', repo: 'spesa:repo', ramo: 'spesa:ramo', chi: 'spesa:chi' };
+const CHIAVI = { token: 'spesa:token', repo: 'spesa:repo', ramo: 'spesa:ramo', chi: 'spesa:chi', scadenza: 'spesa:scadenza' };
 
 // ---------- impostazioni di questo telefono ----------
 
@@ -24,14 +24,19 @@ export function leggiConfig() {
   const token = leggiLocale(CHIAVI.token);
   const repo = leggiLocale(CHIAVI.repo);
   if (!token || !repo) return null;
-  return { token, repo, ramo: leggiLocale(CHIAVI.ramo) || 'main', chi: leggiLocale(CHIAVI.chi) || '' };
+  return { token, repo, ramo: leggiLocale(CHIAVI.ramo) || 'main', chi: leggiLocale(CHIAVI.chi) || '', scadenza: leggiLocale(CHIAVI.scadenza) || '' };
 }
 
 export function salvaConfig(c) {
   scriviLocale(CHIAVI.token, c.token);
   scriviLocale(CHIAVI.repo, c.repo);
   scriviLocale(CHIAVI.ramo, c.ramo || 'main');
+  scriviLocale(CHIAVI.scadenza, c.scadenza || null);
   if (c.chi !== undefined) scriviLocale(CHIAVI.chi, c.chi || null);
+}
+
+export function leggiChi() {
+  return leggiLocale(CHIAVI.chi) || '';
 }
 
 export function salvaChi(chi) {
@@ -50,27 +55,6 @@ export async function cancellaTutto() {
     const r = indexedDB.deleteDatabase('spesa');
     r.onsuccess = r.onerror = r.onblocked = () => ok();
   });
-}
-
-/** Link per collegare un altro telefono: la chiave viaggia nel frammento (#), che non va mai al server. */
-export function linkCollegamento(base, c) {
-  const json = JSON.stringify({ t: c.token, r: c.repo, b: c.ramo || 'main' });
-  const b64 = btoa(String.fromCharCode(...new TextEncoder().encode(json))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  return `${base}#collega=${b64}`;
-}
-
-export function configDaLink(hash) {
-  const m = /collega=([\w-]+)/.exec(hash || '');
-  if (!m) return null;
-  try {
-    const b64 = m[1].replace(/-/g, '+').replace(/_/g, '/');
-    const json = new TextDecoder().decode(Uint8Array.from(atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4)), (c) => c.charCodeAt(0)));
-    const o = JSON.parse(json);
-    if (!o.t || !o.r) return null;
-    return { token: o.t, repo: o.r, ramo: o.b || 'main' };
-  } catch {
-    return null;
-  }
 }
 
 // ---------- IndexedDB ----------
