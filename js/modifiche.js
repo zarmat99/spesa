@@ -1,0 +1,136 @@
+// Le modifiche ai dati, come operazioni pure: (contenuto del file, argomenti) -> nuovo contenuto.
+// L'app le mette in coda, le applica subito alla copia locale e poi le riapplica
+// sull'ultima versione del file su GitHub, così due telefoni non si pestano i piedi.
+
+import { formatEuro, cent } from './util.js';
+
+const anno = (s) => (s.data || s.id || '').slice(0, 4) || 'senza-data';
+
+/** In quale file va ogni operazione. */
+export function fileDi(op, args) {
+  switch (op) {
+    case 'regola': return 'regole.json';
+    case 'prodotto': return 'catalogo.json';
+    case 'padroneMetodo':
+    case 'rimborso':
+    case 'togliRimborso':
+      return 'pagamenti.json';
+    case 'persona': return 'impostazioni.json';
+    case 'aggiungiScontrino': return `scontrini-${anno(args.scontrino)}.json`;
+    case 'chiRiga':
+    case 'chiPagamento':
+    case 'eliminaScontrino':
+      return `scontrini-${args.id.slice(0, 4)}.json`;
+    default: throw new Error(`operazione sconosciuta: ${op}`);
+  }
+}
+
+/** Contenuto di un file che ancora non esiste. */
+export function fileVuoto(nome) {
+  if (nome.startsWith('scontrini-')) return { versione: 1, scontrini: [] };
+  if (nome === 'regole.json') return { versione: 1, regole: {} };
+  if (nome === 'catalogo.json') return { versione: 1, categorie: [], prodotti: {} };
+  if (nome === 'pagamenti.json') return { versione: 1, metodi: {} };
+  if (nome === 'impostazioni.json') return { versione: 1, persone: { lui: { nome: 'Lui' }, lei: { nome: 'Lei' } } };
+  return {};
+}
+
+function ordinaOggetto(o) {
+  return Object.fromEntries(Object.entries(o).sort(([a], [b]) => a.localeCompare(b)));
+}
+
+function trovaScontrino(d, id) {
+  const s = d.scontrini.find((x) => x.id === id);
+  if (!s) throw new Error('scontrino non trovato');
+  return s;
+}
+
+const OPERAZIONI = {
+  /** Regola di un prodotto: chi = lui | lei | diviso | null (toglie la regola). */
+  regola(d, { nome, chi }) {
+    const regole = { ...d.regole };
+    if (chi) regole[nome] = chi; else delete regole[nome];
+    return { ...d, regole: ordinaOggetto(regole) };
+  },
+  /** Nome leggibile e categoria di un prodotto. */
+  prodotto(d, { nome, info }) {
+    const prodotti = { ...d.prodotti, [nome]: { ...(d.prodotti?.[nome] || {}), ...info } };
+    const categorie = [...(d.categorie || [])];
+    if (info.categoria && !categorie.includes(info.categoria)) categorie.push(info.categoria);
+    return { ...d, categorie, prodotti: ordinaOggetto(prodotti) };
+  },
+  /** Di chi è un metodo di pagamento. */
+  padroneMetodo(d, { metodo, chi, nome }) {
+    const vecchio = d.metodi?.[metodo] || {};
+    const nuovo = { ...vecchio, nome: vecchio.nome || nome || metodo, chi: chi || null };
+    return { ...d, metodi: { ...d.metodi, [metodo]: nuovo } };
+  },
+  /** Soldi dati dall'uno all'altra per pareggiare i conti: { id, data, da, a, importo (euro) }. */
+  rimborso(d, { rimborso }) {
+    const rimborsi = d.rimborsi || [];
+    if (rimborsi.some((x) => x.id === rimborso.id)) return d;
+    return { ...d, rimborsi: [...rimborsi, rimborso].sort((a, b) => a.data.localeCompare(b.data)) };
+  },
+  togliRimborso(d, { id }) {
+    return { ...d, rimborsi: (d.rimborsi || []).filter((x) => x.id !== id) };
+  },
+  /** Nome di una persona. */
+  persona(d, { chiave, nome }) {
+    return { ...d, persone: { ...d.persone, [chiave]: { ...(d.persone?.[chiave] || {}), nome } } };
+  },
+  /** Nuovo scontrino (se c'è già con lo stesso id non lo duplica). */
+  aggiungiScontrino(d, { scontrino }) {
+    if (d.scontrini.some((s) => s.id === scontrino.id)) return d;
+    const scontrini = [...d.scontrini, scontrino].sort((a, b) => a.data.localeCompare(b.data) || a.id.localeCompare(b.id));
+    return { ...d, scontrini };
+  },
+  eliminaScontrino(d, { id }) {
+    return { ...d, scontrini: d.scontrini.filter((s) => s.id !== id) };
+  },
+  /** Di chi è una riga solo in questo scontrino (chi null: torna alla regola del prodotto). */
+  chiRiga(d, { id, riga, chi }) {
+    const s = structuredClone(trovaScontrino(d, id));
+    const a = s.articoli.find((x) => x.riga === riga);
+    if (!a) throw new Error('riga non trovata');
+    if (chi) a.chi = chi; else delete a.chi;
+    return { ...d, scontrini: d.scontrini.map((x) => (x.id === id ? s : x)) };
+  },
+  /** Chi ha pagato un pagamento di questo scontrino (chi null: torna al padrone del metodo). */
+  chiPagamento(d, { id, indice, chi }) {
+    const s = structuredClone(trovaScontrino(d, id));
+    const p = s.pagamenti[indice];
+    if (!p) throw new Error('pagamento non trovato');
+    if (chi) p.chi = chi; else delete p.chi;
+    return { ...d, scontrini: d.scontrini.map((x) => (x.id === id ? s : x)) };
+  },
+};
+
+export function applica(contenuto, op, args) {
+  const f = OPERAZIONI[op];
+  if (!f) throw new Error(`operazione sconosciuta: ${op}`);
+  return f(contenuto, args);
+}
+
+const NOMI_BASE = { lui: 'Lui', lei: 'Lei', diviso: 'diviso' };
+
+/** Messaggio del commit, in italiano, per una o più operazioni sullo stesso file. */
+export function messaggio(ops, chiScrive, nomi = {}) {
+  const NOMI_CHI = { ...NOMI_BASE, ...nomi };
+  const parti = ops.map(({ op, args }) => {
+    switch (op) {
+      case 'regola': return `${args.nome} → ${NOMI_CHI[args.chi] || 'da assegnare'}`;
+      case 'prodotto': return `${args.nome}: ${[args.info.nome, args.info.categoria].filter(Boolean).join(', ')}`;
+      case 'padroneMetodo': return `${args.nome || args.metodo} → ${NOMI_CHI[args.chi] || 'non so'}`;
+      case 'persona': return `nome: ${args.nome}`;
+      case 'rimborso': return `rimborso di ${formatEuro(cent(args.rimborso.importo))} (${NOMI_CHI[args.rimborso.da]} → ${NOMI_CHI[args.rimborso.a]})`;
+      case 'togliRimborso': return `tolto il rimborso ${args.id}`;
+      case 'aggiungiScontrino': return `scontrino del ${args.scontrino.data.slice(0, 10).split('-').reverse().join('/')} (${formatEuro(cent(args.scontrino.totale))})`;
+      case 'eliminaScontrino': return `tolto lo scontrino ${args.id}`;
+      case 'chiRiga': return `riga ${args.riga} di ${args.id} → ${NOMI_CHI[args.chi] || 'regola'}`;
+      case 'chiPagamento': return `pagamento ${args.indice + 1} di ${args.id} → ${NOMI_CHI[args.chi] || 'metodo'}`;
+      default: return op;
+    }
+  });
+  const testa = parti.length === 1 ? parti[0] : `${parti.length} modifiche: ${parti.slice(0, 3).join('; ')}${parti.length > 3 ? '…' : ''}`;
+  return chiScrive ? `${testa} (da ${chiScrive})` : testa;
+}

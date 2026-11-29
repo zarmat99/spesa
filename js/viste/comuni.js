@@ -1,0 +1,53 @@
+// Pezzi in comune tra le pagine.
+
+import { h, scelta, pallino } from '../dom.js';
+import { nomeLeggibile, mesiPresenti } from '../modello.js';
+import { formatMese, formatMeseBreve } from '../util.js';
+
+/** Nome leggibile di un prodotto (dal catalogo, altrimenti ricavato dal nome sullo scontrino). */
+export function leggibile(ctx, nome) {
+  return ctx.dati.catalogo[nome]?.nome || nomeLeggibile(nome);
+}
+
+/** Opzioni Lui / Diviso / Lei per il controllo a scelta. */
+export function opzioniChi(ctx, { diviso = true, brevi = false } = {}) {
+  // iniziali; se coincidono ("Lui"/"Lei") servono due lettere
+  const uguali = ctx.nome('lui').slice(0, 1).toUpperCase() === ctx.nome('lei').slice(0, 1).toUpperCase();
+  const iniziale = (chi) => {
+    const n = ctx.nome(chi);
+    return uguali ? n.slice(0, 1).toUpperCase() + n.slice(1, 2) : n.slice(0, 1).toUpperCase();
+  };
+  const voci = [{ valore: 'lui' }, ...(diviso ? [{ valore: 'diviso' }] : []), { valore: 'lei' }];
+  return voci.map(({ valore }) => ({
+    valore,
+    testo: brevi ? (valore === 'diviso' ? '½' : iniziale(valore)) : ctx.nome(valore),
+    aria: ctx.nome(valore),
+    classe: `chi-${valore}`,
+    pallino: brevi ? null : valore,
+  }));
+}
+
+/** Scelta del periodo: tutto o un mese. */
+export function selettorePeriodo(ctx, alCambio) {
+  const mesi = mesiPresenti(ctx.dati.scontrini);
+  if (mesi.length < 2 && ctx.ui.periodo === 'tutto') return null;
+  const opzioni = [{ valore: 'tutto', testo: 'Tutto' }, ...mesi.map((m) => ({ valore: m, testo: formatMeseBreve(m), aria: formatMese(m) }))];
+  return h('div', { class: 'periodo' }, scelta({
+    opzioni, valore: ctx.ui.periodo, etichetta: 'Periodo',
+    onCambia: (v) => { ctx.ui.periodo = v; alCambio ? alCambio(v) : ctx.ridisegna(); },
+  }));
+}
+
+export function nomePeriodo(ctx) {
+  return ctx.ui.periodo === 'tutto' ? 'in tutto' : `a ${formatMese(ctx.ui.periodo).toLowerCase()}`;
+}
+
+/** Riga "pallino Nome". */
+export function etichettaChi(ctx, chi) {
+  return h('span', { class: 'etichetta-chi' }, pallino(chi), h('span', {}, ctx.nome(chi)));
+}
+
+/** Stato vuoto con un invito a fare qualcosa. */
+export function vuoto(titolo, testo, azione) {
+  return h('div', { class: 'vuoto' }, h('h2', {}, titolo), testo ? h('p', {}, testo) : null, azione || null);
+}

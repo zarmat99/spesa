@@ -1,0 +1,314 @@
+// Avvio, navigazione e stato dell'app.
+
+import { h, icona, messaggio, chiudiFoglio } from './dom.js';
+import { Archivio, leggiConfig, salvaConfig, configDaLink } from './archivio.js';
+import { preparaTooltip, nascondiTip } from './grafici.js';
+import { daFare } from './modello.js';
+import { vistaRiepilogo } from './viste/riepilogo.js';
+import { vistaTipica } from './viste/tipica.js';
+import { vistaScontrini, vistaScontrino } from './viste/scontrini.js';
+import { vistaProdotti } from './viste/prodotti.js';
+import { vistaAggiungi } from './viste/aggiungi.js';
+import { vistaImpostazioni, vistaCollega } from './viste/impostazioni.js';
+import { vistaBenvenuto } from './viste/benvenuto.js';
+
+const app = {
+  archivio: null,
+  config: null,
+  ui: { periodo: 'tutto', tipicaChi: 'lui', prodottiFiltro: 'tutti', prodottiCerca: '' },
+  bozza: null,
+  rottaPrecedente: null,
+  caricamento: true,
+  errore: null,
+  stato: 'pronto', // pronto | salvataggio | errore
+};
+
+const NOMI_PREDEFINITI = { lui: 'Lui', lei: 'Lei' };
+
+function datiCorrenti() {
+  const v = app.archivio.vista();
+  const imp = v.get('impostazioni.json') || {};
+  const cat = v.get('catalogo.json') || {};
+  const pag = v.get('pagamenti.json') || {};
+  const persone = {};
+  for (const k of ['lui', 'lei']) persone[k] = { nome: imp.persone?.[k]?.nome || NOMI_PREDEFINITI[k] };
+  return {
+    persone,
+    regole: v.get('regole.json')?.regole || {},
+    catalogo: cat.prodotti || {},
+    categorie: cat.categorie || [],
+    metodi: pag.metodi || {},
+    rimborsi: pag.rimborsi || [],
+    scontrini: [...v.entries()].filter(([n]) => n.startsWith('scontrini-')).flatMap(([, d]) => d.scontrini || []),
+  };
+}
+
+function contesto() {
+  const dati = datiCorrenti();
+  if (app.archivio) {
+    app.archivio.nomi = { lui: dati.persone.lui.nome, lei: dati.persone.lei.nome };
+    if (app.config?.chi) app.archivio.chiScrive = dati.persone[app.config.chi]?.nome || app.config.chi;
+  }
+  return {
+    dati,
+    ui: app.ui,
+    app,
+    archivio: app.archivio,
+    config: app.config,
+    nome: (chi) => {
+      if (chi === 'diviso') return 'Diviso';
+      if (chi === 'nessuno' || !chi) return 'Da assegnare';
+      return dati.persone[chi]?.nome || NOMI_PREDEFINITI[chi] || chi;
+    },
+    modifica: async (op, args) => {
+      await app.archivio.modifica(op, args);
+    },
+    vai: (rotta) => {
+      if (location.hash === rotta) disegna(); else location.hash = rotta;
+    },
+    ridisegna: () => disegna(),
+    aggiorna: () => aggiornaDaGitHub(true),
+  };
+}
+
+// ---------- rotte ----------
+
+const PAGINE = [
+  { rotta: '#/', titolo: 'Riepilogo', icona: 'casa' },
+  { rotta: '#/tipica', titolo: 'Spesa tipica', breve: 'Tipica', icona: 'tipica' },
+  { rotta: '#/aggiungi', titolo: 'Aggiungi', icona: 'piu', centrale: true },
+  { rotta: '#/scontrini', titolo: 'Scontrini', icona: 'scontrini' },
+  { rotta: '#/prodotti', titolo: 'Prodotti', icona: 'prodotti' },
+];
+
+function rottaAttuale() {
+  const r = location.hash || '#/';
+  if (r.startsWith('#/scontrino/')) return { nome: 'scontrino', id: decodeURIComponent(r.slice('#/scontrino/'.length)), pagina: '#/scontrini' };
+  const nomi = { '#/': 'riepilogo', '#/tipica': 'tipica', '#/aggiungi': 'aggiungi', '#/scontrini': 'scontrini', '#/prodotti': 'prodotti', '#/impostazioni': 'impostazioni', '#/collega': 'collega' };
+  return { nome: nomi[r] || 'riepilogo', pagina: nomi[r] ? r : '#/' };
+}
+
+// ---------- disegno ----------
+
+const radice = () => document.getElementById('app');
+
+function testata(titolo, ctx) {
+  const n = app.archivio?.inAttesa || 0;
+  let stato;
+  if (app.stato === 'errore' && app.archivio?.ultimoErrore) {
+    const e = app.archivio.ultimoErrore;
+    stato = h('button', { type: 'button', class: `stato ${e.tipo === 'rete' ? 'attesa' : 'errore'}`, onClick: () => messaggio(e.message, e.tipo === 'rete' ? 'info' : 'errore', 6000) },
+      icona(e.tipo === 'rete' ? 'offline' : 'avviso'), h('span', {}, e.tipo === 'rete' ? `Offline${n ? ` · ${n} da salvare` : ''}` : 'Non salvato'));
+  } else if (app.stato === 'salvataggio' || n) {
+    stato = h('span', { class: 'stato attesa' }, icona('nuvola'), h('span', {}, 'Salvo…'));
+  } else if (app.archivio?.ultimoAggiornamento) {
+    stato = h('span', { class: 'stato ok', title: `Aggiornato alle ${app.archivio.ultimoAggiornamento.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}` }, icona('ok'), h('span', {}, 'Salvato'));
+  }
+  return h('header', { class: 'testata' },
+    h('h1', {}, titolo),
+    h('div', { class: 'testata-destra' },
+      stato,
+      h('a', { href: '#/impostazioni', class: 'bottone-icona', 'aria-label': 'Impostazioni' }, icona('impostazioni'))));
+}
+
+function barraPagine(attiva, ctx) {
+  const df = daFare(ctx.dati);
+  return h('nav', { class: 'pagine', 'aria-label': 'Pagine' }, PAGINE.map((p) => h('a', {
+    href: p.rotta,
+    class: `${p.centrale ? 'centrale' : ''}${p.rotta === attiva ? ' attiva' : ''}`,
+    'aria-current': p.rotta === attiva ? 'page' : null,
+  },
+  h('span', { class: 'pagine-icona' }, icona(p.icona),
+    p.rotta === '#/prodotti' && df.prodotti.length ? h('span', { class: 'bollino', 'aria-label': `${df.prodotti.length} da assegnare` }, String(df.prodotti.length)) : null),
+  h('span', { class: 'pagine-testo' }, p.breve || p.titolo))));
+}
+
+export function disegna() {
+  nascondiTip();
+  const el = radice();
+  if (!app.config) {
+    el.replaceChildren(vistaBenvenuto({ collega: collegaNuovo }));
+    return;
+  }
+  if (app.caricamento && !app.archivio?.file.size) {
+    el.replaceChildren(h('div', { class: 'attesa-grande' }, h('div', { class: 'girella', 'aria-hidden': 'true' }), h('p', {}, 'Scarico i dati…')));
+    return;
+  }
+  if (app.errore && !app.archivio?.file.size) {
+    el.replaceChildren(h('div', { class: 'vista errore-grande' },
+      h('h1', {}, 'Non riesco a scaricare i dati'),
+      h('p', {}, app.errore.message),
+      h('div', { class: 'azioni' },
+        h('button', { type: 'button', class: 'bottone primario', onClick: () => aggiornaDaGitHub(true) }, 'Riprova'),
+        h('a', { href: '#/impostazioni', class: 'bottone secondario' }, 'Impostazioni'))));
+    return;
+  }
+
+  const r = rottaAttuale();
+  const ctx = contesto();
+  let vista, titolo;
+  switch (r.nome) {
+    case 'tipica': titolo = 'Spesa tipica'; vista = vistaTipica(ctx); break;
+    case 'scontrini': titolo = 'Scontrini'; vista = vistaScontrini(ctx); break;
+    case 'scontrino': titolo = 'Scontrino'; vista = vistaScontrino(ctx, r.id); break;
+    case 'prodotti': titolo = 'Prodotti'; vista = vistaProdotti(ctx); break;
+    case 'aggiungi': titolo = 'Aggiungi'; vista = vistaAggiungi(ctx); break;
+    case 'impostazioni': titolo = 'Impostazioni'; vista = vistaImpostazioni(ctx); break;
+    case 'collega': titolo = 'Collega un telefono'; vista = vistaCollega(ctx); break;
+    default: titolo = 'Spesa'; vista = vistaRiepilogo(ctx);
+  }
+  const stessa = app.rottaPrecedente === location.hash;
+  const y = window.scrollY;
+  const attivo = document.activeElement?.id;
+  el.replaceChildren(testata(titolo, ctx), h('main', { id: 'contenuto' }, vista), barraPagine(r.pagina, ctx));
+  if (stessa) {
+    window.scrollTo(0, y);
+    if (attivo) document.getElementById(attivo)?.focus({ preventScroll: true });
+  } else {
+    window.scrollTo(0, 0);
+    chiudiFoglio();
+  }
+  app.rottaPrecedente = location.hash;
+  document.title = titolo === 'Spesa' ? 'Spesa' : `${titolo} · Spesa`;
+}
+
+// ---------- dati ----------
+
+async function aggiornaDaGitHub(avvisa = false) {
+  if (!app.archivio) return;
+  try {
+    await app.archivio.aggiorna();
+    app.errore = null;
+    if (app.archivio.inAttesa) app.archivio.svuota().catch(() => {});
+    if (avvisa) messaggio('Dati aggiornati', 'ok');
+  } catch (e) {
+    app.errore = e;
+    app.stato = 'errore';
+    app.archivio.ultimoErrore = e;
+    if (avvisa || !app.archivio.file.size) messaggio(e.message, 'errore', 6000);
+  } finally {
+    app.caricamento = false;
+    disegna();
+  }
+}
+
+/**
+ * Ridisegno chiesto da un evento in sottofondo (salvataggio, aggiornamento):
+ * se si sta scrivendo in un campo, aggiorno solo la testata e ridisegno dopo.
+ */
+function disegnaDaEvento() {
+  const attivo = document.activeElement;
+  if (attivo && radice().contains(attivo) && attivo.matches('input, textarea, select')) {
+    const vecchia = radice().querySelector('header.testata');
+    if (vecchia) vecchia.replaceWith(testata(vecchia.querySelector('h1')?.textContent || 'Spesa', null));
+    if (!app.rinviato) {
+      app.rinviato = true;
+      attivo.addEventListener('blur', () => { app.rinviato = false; setTimeout(disegna, 0); }, { once: true });
+    }
+    return;
+  }
+  disegna();
+}
+
+async function avviaArchivio(config) {
+  app.config = config;
+  app.archivio = new Archivio(config);
+  app.archivio.on((ev) => {
+    if (ev.tipo === 'salvataggio') app.stato = 'salvataggio';
+    if (ev.tipo === 'salvato' || ev.tipo === 'aggiornato') app.stato = 'pronto';
+    if (ev.tipo === 'errore') {
+      app.stato = 'errore';
+      if (ev.errore.tipo !== 'rete') messaggio(ev.errore.message, 'errore', 6000);
+    }
+    disegnaDaEvento();
+  });
+  app.caricamento = true;
+  const locale = await app.archivio.caricaLocale();
+  if (locale) app.caricamento = false;
+  disegna();
+  await aggiornaDaGitHub(false);
+}
+
+/** Collega questo telefono con una chiave nuova (dal benvenuto o da un link). */
+async function collegaNuovo(config) {
+  const prova = new Archivio(config);
+  await prova.verifica(); // lancia ErroreArchivio se qualcosa non va
+  salvaConfig(config);
+  await avviaArchivio(config);
+  location.hash = '#/';
+}
+
+// ---------- avvio ----------
+
+async function avvia() {
+  preparaTooltip();
+  window.addEventListener('hashchange', () => disegna());
+
+  // collegamento da link o QR: la chiave è nel frammento, la tolgo subito dall'indirizzo
+  const daLink = configDaLink(location.hash);
+  if (daLink) {
+    history.replaceState(null, '', location.pathname + location.search);
+    const precedente = leggiConfig();
+    try {
+      const prova = new Archivio(daLink);
+      await prova.verifica();
+      salvaConfig({ ...daLink, chi: precedente?.chi || '' });
+      messaggio('Telefono collegato', 'ok');
+    } catch (e) {
+      messaggio(`Il link non funziona: ${e.message}`, 'errore', 8000);
+    }
+  }
+
+  const config = leggiConfig();
+  if (!config) {
+    app.config = null;
+    disegna();
+    return;
+  }
+  await avviaArchivio(config);
+
+  document.addEventListener('visibilitychange', () => {
+    if (!app.archivio) return;
+    if (document.visibilityState === 'hidden') {
+      app.archivio.svuota().catch(() => {});
+    } else {
+      const vecchio = !app.archivio.ultimoAggiornamento || Date.now() - app.archivio.ultimoAggiornamento > 60000;
+      if (vecchio) aggiornaDaGitHub(false);
+    }
+  });
+  window.addEventListener('online', () => {
+    if (app.archivio?.inAttesa) app.archivio.svuota().catch(() => {});
+    aggiornaDaGitHub(false);
+  });
+}
+
+// ---------- aggiornamenti dell'app (service worker) ----------
+
+function registraServiceWorker() {
+  if (!('serviceWorker' in navigator) || location.protocol !== 'https:') return;
+  navigator.serviceWorker.register('./sw.js').then((reg) => {
+    const offri = (sw) => {
+      const b = h('button', { type: 'button', class: 'nuova-versione', onClick: () => sw.postMessage('aggiorna') },
+        icona('aggiorna'), h('span', {}, 'Nuova versione: tocca per aggiornare'));
+      document.body.append(b);
+    };
+    if (reg.waiting && navigator.serviceWorker.controller) offri(reg.waiting);
+    reg.addEventListener('updatefound', () => {
+      const nuovo = reg.installing;
+      nuovo?.addEventListener('statechange', () => {
+        if (nuovo.state === 'installed' && navigator.serviceWorker.controller) offri(nuovo);
+      });
+    });
+  }).catch(() => {});
+  let ricaricato = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (ricaricato) return;
+    ricaricato = true;
+    location.reload();
+  });
+}
+
+avvia();
+registraServiceWorker();
+
+export { app };
