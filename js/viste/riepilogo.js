@@ -5,6 +5,7 @@ import { calcola, daFare, saldoComplessivo } from '../modello.js';
 import { barraParti, legenda, barreOrizzontali } from '../grafici.js';
 import { formatEuro, formatGiorno, formatMese, leggiImporto, euro, idCasuale } from '../util.js';
 import { selettorePeriodo, opzioniChi, nomePeriodo, vuoto } from './comuni.js';
+import { schedaLidl } from './lidl.js';
 
 export function vistaRiepilogo(ctx) {
   const { dati, ui } = ctx;
@@ -21,6 +22,7 @@ export function vistaRiepilogo(ctx) {
     schedaTotale(ctx, conti),
     schedaPersone(ctx, conti),
     schedaSaldo(ctx),
+    schedaLidl(ctx),
     ui.periodo === 'tutto' && conti.perMese.length >= 2 ? schedaMesi(ctx, conti) : null,
     schedaCategorie(ctx, conti));
 }

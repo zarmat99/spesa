@@ -7,6 +7,8 @@ import { applica, fileDi, fileVuoto, messaggio } from './modifiche.js';
 const API = 'https://api.github.com';
 const CARTELLA = 'dati';
 const FILE_FISSI = ['impostazioni.json', 'regole.json', 'catalogo.json', 'pagamenti.json'];
+// scritto da GitHub Actions ogni 3 ore (prodotti e offerte dal sito Lidl): l'app lo legge e basta
+const FILE_LETTURA = ['offerte-lidl.json'];
 const CHIAVI = { token: 'spesa:token', repo: 'spesa:repo', ramo: 'spesa:ramo', chi: 'spesa:chi', scadenza: 'spesa:scadenza' };
 
 // ---------- impostazioni di questo telefono ----------
@@ -228,7 +230,7 @@ export class Archivio {
   /** Scarica da GitHub solo i file cambiati. */
   async aggiorna() {
     const elenco = await this.api(`/repos/${this.repo}/contents/${CARTELLA}?ref=${encodeURIComponent(this.ramo)}`);
-    const voluti = elenco.filter((e) => e.type === 'file' && (FILE_FISSI.includes(e.name) || /^scontrini-[\w-]+\.json$/.test(e.name)));
+    const voluti = elenco.filter((e) => e.type === 'file' && (FILE_FISSI.includes(e.name) || FILE_LETTURA.includes(e.name) || /^scontrini-[\w-]+\.json$/.test(e.name)));
     await Promise.all(voluti.map(async (e) => {
       if (this.file.get(e.name)?.sha === e.sha) return;
       const blob = await this.api(`/repos/${this.repo}/git/blobs/${e.sha}`);

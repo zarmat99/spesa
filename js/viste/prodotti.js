@@ -1,9 +1,10 @@
-// Tutti i prodotti visti negli scontrini, con la regola: di Lui, di Lei o diviso.
+// Prodotti: i vostri (visti negli scontrini, con la regola di chi sono) e quelli Lidl (dal sito, con gli sconti).
 
 import { h, scelta, apriFoglio, messaggio, icona } from '../dom.js';
 import { indovinaCategoria, nomeLeggibile } from '../modello.js';
 import { formatEuro, cent, normalizza } from '../util.js';
 import { leggibile, opzioniChi, vuoto } from './comuni.js';
+import { segmentoProdotti, vistaLidl } from './lidl.js';
 
 const CATEGORIE_BASE = ['Frutta e verdura', 'Carne, pesce e proteine', 'Latticini e uova', 'Pasta, riso e piatti pronti', 'Pane e forno', 'Dispensa e condimenti', 'Colazione e dolci', 'Bevande', 'Vino e birra', 'Casa e igiene', 'Abbigliamento', 'Altro'];
 
@@ -27,10 +28,12 @@ function elencoProdotti(ctx) {
   }));
 }
 
-export function vistaProdotti(ctx) {
+export function vistaProdotti(ctx, modo = 'vostri') {
   const { ui } = ctx;
   const tutti = elencoProdotti(ctx);
-  if (!tutti.length) return h('div', { class: 'vista' }, vuoto('Ancora nessun prodotto', 'I prodotti compaiono quando aggiungi uno scontrino.'));
+  const segmento = segmentoProdotti(ctx, modo, tutti.length);
+  if (modo === 'lidl') return h('div', { class: 'vista lidl-vista' }, segmento, ...vistaLidl(ctx));
+  if (!tutti.length) return h('div', { class: 'vista' }, segmento, vuoto('Ancora nessun prodotto', 'I prodotti compaiono quando aggiungi uno scontrino.'));
 
   const conta = { tutti: tutti.length, nessuno: 0, lui: 0, lei: 0, diviso: 0 };
   for (const p of tutti) conta[p.chi || 'nessuno'] += 1;
@@ -73,6 +76,7 @@ export function vistaProdotti(ctx) {
     })));
 
   return h('div', { class: 'vista' },
+    segmento,
     h('div', { class: 'barra-cerca' }, icona('prodotti'), campo),
     h('div', { class: 'filtri' }, filtri),
     conta.nessuno && ui.prodottiFiltro !== 'lui' && ui.prodottiFiltro !== 'lei' && ui.prodottiFiltro !== 'diviso'

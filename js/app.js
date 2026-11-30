@@ -41,6 +41,7 @@ function datiCorrenti() {
     metodi: pag.metodi || {},
     rimborsi: pag.rimborsi || [],
     scontrini: [...v.entries()].filter(([n]) => n.startsWith('scontrini-')).flatMap(([, d]) => d.scontrini || []),
+    lidl: v.get('offerte-lidl.json') || null, // prodotti e offerte dal sito Lidl (solo lettura)
   };
 }
 
@@ -85,6 +86,7 @@ const PAGINE = [
 function rottaAttuale() {
   const r = location.hash || '#/';
   if (r.startsWith('#/scontrino/')) return { nome: 'scontrino', id: decodeURIComponent(r.slice('#/scontrino/'.length)), pagina: '#/scontrini' };
+  if (r === '#/offerte') return { nome: 'offerte', pagina: '#/prodotti' };
   const nomi = { '#/': 'riepilogo', '#/tipica': 'tipica', '#/aggiungi': 'aggiungi', '#/scontrini': 'scontrini', '#/prodotti': 'prodotti', '#/impostazioni': 'impostazioni' };
   return { nome: nomi[r] || 'riepilogo', pagina: nomi[r] ? r : '#/' };
 }
@@ -153,6 +155,7 @@ export function disegna() {
     case 'scontrini': titolo = 'Scontrini'; vista = vistaScontrini(ctx); break;
     case 'scontrino': titolo = 'Scontrino'; vista = vistaScontrino(ctx, r.id); break;
     case 'prodotti': titolo = 'Prodotti'; vista = vistaProdotti(ctx); break;
+    case 'offerte': titolo = 'Prodotti Lidl'; vista = vistaProdotti(ctx, 'lidl'); break;
     case 'aggiungi': titolo = 'Aggiungi'; vista = vistaAggiungi(ctx); break;
     case 'impostazioni': titolo = 'Impostazioni'; vista = vistaImpostazioni(ctx); break;
     default: titolo = 'Spesa'; vista = vistaRiepilogo(ctx);
