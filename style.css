@@ -513,7 +513,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 .lidl-marca { font-size: 12px; font-weight: 650; letter-spacing: 0.03em; text-transform: uppercase; color: var(--testo-2); overflow-wrap: anywhere; }
 .lidl-nome { font-weight: 550; line-height: 1.3; overflow-wrap: anywhere; }
 .lidl-quando.presto { color: var(--testo); font-weight: 600; }
-.lidl-vostro { display: inline-flex; align-items: center; gap: 6px; margin-top: 3px; font-size: 13px; font-weight: 600; }
+.lidl-vostro { display: inline-flex; align-items: flex-start; gap: 6px; margin-top: 3px; font-size: 13px; font-weight: 600; }
+.lidl-vostro .pallino { margin-top: 4.5px; } /* accanto alla prima riga anche quando il testo va a capo */
 .lidl-prezzo { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .lidl-euro { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; }
 .lidl-prima { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--testo-2); }

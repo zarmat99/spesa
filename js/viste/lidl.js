@@ -187,7 +187,7 @@ export function vistaLidl(ctx) {
     id: 'categoria-lidl', 'aria-label': 'Categoria',
     onChange: (e) => { ui.lidlCategoria = e.target.value; ctx.ridisegna(); },
   },
-  h('option', { value: '', selected: !ui.lidlCategoria }, `Tutte le categorie (${[...conteggi.values()].reduce((a, b) => a + b, 0)})`),
+  h('option', { value: '', selected: !ui.lidlCategoria }, 'Tutte le categorie'), // il totale è già nel reparto
   categorie.map((nome) => h('option', { value: nome, selected: nome === ui.lidlCategoria }, `${nome} (${conteggi.get(nome)})`)));
 
   const soloSconti = h('button', {
