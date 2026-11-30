@@ -7,8 +7,9 @@ import { applica, fileDi, fileVuoto, messaggio } from './modifiche.js';
 const API = 'https://api.github.com';
 const CARTELLA = 'dati';
 const FILE_FISSI = ['impostazioni.json', 'regole.json', 'catalogo.json', 'pagamenti.json'];
-// scritto da GitHub Actions ogni 3 ore (prodotti e offerte dal sito Lidl): l'app lo legge e basta
-const FILE_LETTURA = ['offerte-lidl.json'];
+// scritti da GitHub Actions ogni 3 ore (prodotti del sito Lidl, quelli visti nelle settimane passate,
+// le foto dei prodotti degli scontrini): l'app li legge e basta
+const FILE_LETTURA = ['offerte-lidl.json', 'storico-lidl.json', 'foto-prodotti.json'];
 const CHIAVI = { token: 'spesa:token', repo: 'spesa:repo', ramo: 'spesa:ramo', chi: 'spesa:chi', scadenza: 'spesa:scadenza' };
 
 // ---------- impostazioni di questo telefono ----------

@@ -10,6 +10,8 @@ import * as O from '../offerte.js';
 import { opzioniChi, vuoto, nostriProdotti } from './comuni.js';
 
 const SITO = /^https:\/\/www\.lidl\.it\//;
+// foto: dal sito Lidl, oppure (per i vostri prodotti) dal negozio Lidl su Everli
+const FOTO_OK = /^https:\/\/(www\.lidl\.it|d2f5fuie6vdmie\.cloudfront\.net)\//;
 const euro = (x) => formatEuro(cent(x));
 /** "1 kg = 7,23 €" non va mai a capo nel mezzo; "400 g" nemmeno. */
 const unito = (t) => (t ? t.replace(/ = /g, ' = ').replace(/(\d) (?=[^\d\s])/g, '$1 ') : t);
@@ -17,7 +19,19 @@ const unito = (t) => (t ? t.replace(/ = /g, ' = ').replace(/(\d) (?=[^\d\s])/g
 /** Le righe dell'elenco (prodotti Lidl e vostri), calcolate dai dati di adesso. */
 export function righeDi(ctx, ora = new Date()) {
   const { dati } = ctx;
-  return O.righeProdotti({ nostri: nostriProdotti(ctx), regole: dati.regole, regoleLidl: dati.regoleLidl || {}, lidl: dati.lidl }, ora);
+  return O.righeProdotti({ nostri: nostriProdotti(ctx), regole: dati.regole, regoleLidl: dati.regoleLidl || {}, lidl: dati.lidl, storico: dati.lidlStorico || [] }, ora);
+}
+
+/** La foto di un vostro prodotto presa dal negozio Lidl su Everli, se c'è e non l'avete tolta. */
+function fotoEverli(ctx, n) {
+  if (!n || ctx.dati.catalogo[n.chiave]?.fotoNo) return null;
+  const f = ctx.dati.foto?.[n.chiave];
+  return f && FOTO_OK.test(f.url || '') ? f : null;
+}
+
+/** La foto di una riga: quella del sito Lidl se c'è, altrimenti quella da Everli del vostro prodotto. */
+function fotoDi(ctx, r) {
+  return r.lidl?.immagine || fotoEverli(ctx, r.nostro)?.url || null;
 }
 
 /** Salva di chi è: la regola dello scontrino, oppure la scelta sul prodotto Lidl non ancora comprato. */
@@ -46,12 +60,13 @@ export function osservaFoto() {
     : null;
 }
 
-export function foto(p, classe, grande = false) {
-  const scatola = h('span', { class: `${classe}${p?.immagine ? '' : ' vuota'}`, 'aria-hidden': 'true' });
-  if (p?.immagine && SITO.test(p.immagine)) {
+export function foto(url, classe, grande = false, segnaposto = 'etichetta') {
+  const valida = url && FOTO_OK.test(url);
+  const scatola = h('span', { class: `${classe}${valida ? '' : ' vuota'}`, 'aria-hidden': 'true' });
+  if (valida) {
     const rinvio = !grande && osservatore;
     const img = h('img', {
-      src: rinvio ? null : p.immagine, 'data-src': rinvio ? p.immagine : null,
+      src: rinvio ? null : url, 'data-src': rinvio ? url : null,
       alt: '', loading: grande ? 'eager' : 'lazy', decoding: 'async', referrerpolicy: 'no-referrer',
       width: grande ? '400' : '80', height: grande ? '300' : '60',
       onError: (e) => e.target.remove(), // senza rete o immagine sparita: resta il riquadro
@@ -59,13 +74,20 @@ export function foto(p, classe, grande = false) {
     if (rinvio) osservatore.observe(img);
     scatola.append(img);
   } else {
-    scatola.append(icona(p ? 'etichetta' : 'tipica'));
+    scatola.append(icona(segnaposto));
   }
   return scatola;
 }
 
 /** Colonna del prezzo: prezzo in evidenza, prezzo di prima e sconto; Lidl Plus quando c'è. */
 export function colonnaPrezzo(p) {
+  if (p.fuori) {
+    // visto sul sito nelle settimane passate: il prezzo di riferimento, smorzato
+    const x = O.prezzoPassato(p);
+    return h('span', { class: 'lidl-prezzo passato' },
+      x ? h('span', { class: 'lidl-euro' }, euro(x.euro)) : null,
+      h('span', { class: 'lidl-con-plus' }, x ? (x.normale ? 'prezzo normale' : 'ultimo prezzo') : 'prezzo in negozio'));
+  }
   const pr = O.prezzoPrincipale(p);
   const soloPlus = !p.prezzo && p.lidlPlus;
   if (!pr) return h('span', { class: 'lidl-prezzo' }, h('span', { class: 'lidl-senza' }, 'Prezzo in negozio'));
@@ -94,7 +116,7 @@ export function rigaProdotto(ctx, r, ora, { conScelta = true } = {}) {
   if (p && n) nota = `Lo comprate · ${volte(n)}`;
   else if (r.simile) nota = `Simile a ${r.simile.nome}`;
   const apri = h('button', { type: 'button', class: 'riga-apri', onClick: () => apriRiga(attuale(ctx), r, new Date()) },
-    foto(p, 'lidl-foto'),
+    foto(fotoDi(ctx, r), 'lidl-foto', false, p ? 'etichetta' : 'tipica'),
     h('span', { class: 'lidl-testo' },
       p?.marca ? h('span', { class: 'lidl-marca' }, p.marca) : null,
       h('span', { class: 'lidl-nome' }, nomeRiga(r), r.nuovo ? h('span', { class: 'etichetta-nuovo' }, 'da assegnare') : null),
@@ -115,10 +137,12 @@ export function rigaProdotto(ctx, r, ora, { conScelta = true } = {}) {
 export function apriRiga(ctx, r, ora = new Date()) {
   if (!r.lidl) { modificaProdotto(ctx, r); return; }
   const p = r.lidl, n = r.nostro;
+  const passato = O.stato(p, ora) === 'passato';
   const righe = [];
   const riga = (etichetta, ...valore) => righe.push(h('dt', {}, etichetta), h('dd', {}, ...valore));
+  if (passato) riga('Sul sito Lidl', `${O.quando(p, ora).replace(/^Sul sito /, '')}${p.dal && p.al ? ` (in negozio dal ${O.giornoBreve(p.dal)} al ${O.giornoBreve(p.al)})` : ''}`);
   if (p.prezzo) {
-    riga('Prezzo', h('strong', {}, `${p.prezzo.da ? 'da ' : ''}${euro(p.prezzo.euro)}`),
+    riga(passato ? 'Prezzo allora' : 'Prezzo', h('strong', {}, `${p.prezzo.da ? 'da ' : ''}${euro(p.prezzo.euro)}`),
       p.prezzo.prima ? ` · ${p.prezzo.consigliato ? 'consigliato' : 'prima'} ${euro(p.prezzo.prima)}` : '',
       p.prezzo.sconto ? ` · −${p.prezzo.sconto}%` : '');
   }
@@ -130,7 +154,7 @@ export function apriRiga(ctx, r, ora = new Date()) {
   if (!p.prezzo && !p.lidlPlus) riga('Prezzo', 'non indicato sul sito: lo trovi in negozio');
   if (p.confezione) riga('Confezione', unito(p.confezione));
   if (p.unitario) riga('Prezzo al kg/l', unito(p.unitario));
-  riga('In negozio', O.quando(p, ora));
+  if (!passato) riga('In negozio', O.quando(p, ora));
   riga('Categoria', r.categoria);
   if (p.campagne?.length) riga('Nel volantino', p.campagne.join(', '));
   if (n) riga('Lo comprate', `${n.nome} (${volte(n)}, ${formatEuro(n.cents)})`);
@@ -140,8 +164,9 @@ export function apriRiga(ctx, r, ora = new Date()) {
     titolo: p.nome,
     classe: 'foglio-lidl',
     contenuto: (chiudi) => h('div', { class: 'lidl-dettaglio' },
-      foto(p, 'lidl-foto grande', true),
+      foto(fotoDi(ctx, r), 'lidl-foto grande', true),
       p.marca ? h('p', { class: 'nota' }, p.marca) : null,
+      passato ? h('p', { class: 'nota' }, 'Adesso non è sul sito Lidl: prezzo e date sono quelli dell\'ultima volta. In negozio vale il cartellino.') : null,
       h('div', { class: 'scelte-foglio' },
         h('h3', {}, 'Di chi è'),
         scelta({ opzioni: opzioniChi(ctx), valore: r.chi, etichetta: 'Di chi è', onCambia: (chi) => { salvaChi(ctx, r, chi); chiudi(); } }),
@@ -163,10 +188,19 @@ export function apriRiga(ctx, r, ora = new Date()) {
 function modificaProdotto(ctx, r) {
   const n = r.nostro;
   const categorie = [...new Set([...O.ORDINE_CATEGORIE, ...ctx.dati.categorie, n.categoria])];
+  const f = r.lidl ? null : fotoEverli(ctx, n);
   apriFoglio({
     titolo: n.nome,
     contenuto: (chiudi) => {
       const nome = h('input', { id: 'prodotto-nome', type: 'text', value: n.nome, autocomplete: 'off' });
+      const pezzoFoto = f ? h('div', { class: 'foto-everli' },
+        foto(f.url, 'lidl-foto grande', true),
+        h('p', { class: 'nota' }, `Foto: ${f.nome}, dal vostro negozio Lidl su Everli.`),
+        h('div', { class: 'azioni fuori' }, bottone('Foto sbagliata? Toglila', () => {
+          ctx.modifica('prodotto', { nome: n.chiave, info: { fotoNo: true } });
+          chiudi();
+          messaggio('Foto tolta', 'ok');
+        }, { tipo: 'testo' }))) : null;
       const categoria = h('select', { id: 'prodotto-categoria' }, categorie.map((c) => h('option', { value: c, selected: c === n.categoria }, c)));
       return h('form', {
         class: 'modulo',
@@ -178,6 +212,7 @@ function modificaProdotto(ctx, r) {
           messaggio('Prodotto aggiornato', 'ok');
         },
       },
+      pezzoFoto,
       h('p', { class: 'nota' }, `Sullo scontrino: ${n.chiave} · ${volte(n)} · ${formatEuro(n.cents)}`),
       h('h3', {}, 'Di chi è'),
       scelta({ opzioni: opzioniChi(ctx), valore: ctx.dati.regole[n.chiave] || null, etichetta: 'Di chi è', onCambia: (chi) => { ctx.modifica('regola', { nome: n.chiave, chi }); chiudi(); } }),
@@ -197,7 +232,7 @@ const righeFatte = new Map(); // chiave -> { firma, el }
 function firmaRiga(ctx, r, ora) {
   const p = r.lidl, n = r.nostro;
   return JSON.stringify([
-    r.chi, r.nuovo, r.categoria, r.simile?.nome, r.legame,
+    r.chi, r.nuovo, r.categoria, r.simile?.nome, r.legame, fotoDi(ctx, r),
     p && [p.id, p.nome, p.marca, p.prezzo, p.lidlPlus, p.confezione, p.unitario, p.immagine, O.quando(p, ora), O.stato(p, ora)],
     n && [n.chiave, n.nome, n.volte, n.cents],
     ctx.nome('lui'), ctx.nome('lei'),

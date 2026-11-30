@@ -34,8 +34,12 @@ export function quandoAggiornato(iso, ora = new Date()) {
   return `${quale} alle ${ORA.format(d)}`;
 }
 
-/** 'adesso' (in negozio ora), 'presto' (comincia più avanti), 'fisso' (sempre in negozio), 'finito'. */
+/**
+ * 'adesso' (in negozio ora), 'presto' (comincia più avanti), 'fisso' (sempre in negozio), 'finito',
+ * 'passato' (visto sul sito nelle settimane passate: dallo storico).
+ */
 export function stato(p, ora = new Date()) {
+  if (p.fuori) return 'passato';
   const t = ora.getTime();
   const dal = p.dal ? Date.parse(p.dal) : null;
   const al = p.al ? Date.parse(p.al) : null;
@@ -51,13 +55,22 @@ export function quando(p, ora = new Date()) {
     case 'presto': return p.al ? `Da ${giornoBreve(p.dal)} a ${giornoBreve(p.al)}` : `Da ${giornoBreve(p.dal)}`;
     case 'adesso': return p.al ? `Fino a ${giornoBreve(p.al)}` : 'In negozio';
     case 'fisso': return 'Sempre in negozio';
+    case 'passato': return p.visto ? `Sul sito fino al ${giornoBreve(p.visto)}` : 'Visto sul sito';
     default: return 'Finita';
   }
 }
 
-/** Lo sconto più alto tra prezzo normale e prezzo con Lidl Plus (0 se nessuno). */
+/** Lo sconto più alto tra prezzo normale e prezzo con Lidl Plus (0 se nessuno; uno sconto passato non conta). */
 export function sconto(p) {
+  if (p.fuori) return 0;
   return Math.max(p.prezzo?.sconto || 0, p.lidlPlus?.sconto || 0);
+}
+
+/** Per un prodotto dello storico: il prezzo di riferimento (quello normale se si sa, altrimenti l'ultimo visto). */
+export function prezzoPassato(p) {
+  const base = p.prezzo || p.lidlPlus;
+  if (!base) return null;
+  return base.prima ? { euro: base.prima, normale: true } : { euro: base.euro, normale: false };
 }
 
 /** Il prezzo in evidenza: quello per tutti, oppure quello con Lidl Plus se è l'unico. */
@@ -250,7 +263,7 @@ export function categoriaApp(p) {
   return CATEGORIA_APP[p.categoria] || (p.reparto === 'casa' ? 'Altro' : p.categoria || 'Altro');
 }
 
-const STATI = { adesso: 0, presto: 1, fisso: 2 };
+const STATI = { adesso: 0, presto: 1, fisso: 2, passato: 3 };
 
 /**
  * Tutti i prodotti in un elenco solo. nostri: i prodotti degli scontrini
@@ -260,8 +273,11 @@ const STATI = { adesso: 0, presto: 1, fisso: 2 };
  * che vale quando li comprerete.
  * Riga: { chiave, lidl, nostro, simile, chi, legame: { tipo: 'regola', nome } | { tipo: 'lidl', id, nome, marca }, categoria, nuovo }
  */
-export function righeProdotti({ nostri = [], regole = {}, regoleLidl = {}, lidl = null } = {}, ora = new Date()) {
-  const vivi = (lidl?.prodotti || []).filter((p) => stato(p, ora) !== 'finito');
+export function righeProdotti({ nostri = [], regole = {}, regoleLidl = {}, lidl = null, storico = [] } = {}, ora = new Date()) {
+  // quelli sul sito adesso, poi la spesa vista nelle settimane passate (se non è tornata sul sito)
+  const attivi = (lidl?.prodotti || []).filter((p) => stato(p, ora) !== 'finito');
+  const idAttivi = new Set(attivi.map((p) => p.id));
+  const vivi = [...attivi, ...storico.filter((p) => !idAttivi.has(p.id)).map((p) => (p.fuori ? p : { ...p, fuori: true }))];
   const ab = abbinaNostri(vivi, nostri);
   const perChiave = new Map(nostri.map((n) => [n.chiave, n]));
 
@@ -332,7 +348,8 @@ export function filtraRighe(righe, { filtro = 'tutti', categoria = '', cerca = '
 
 /**
  * Sezioni per categoria, nell'ordine di un supermercato. Dentro: da assegnare, poi le vostre cose in offerta,
- * le altre offerte (sconto più alto prima), le vostre cose, poi il resto (in negozio adesso, dai prossimi giorni, sempre).
+ * le altre offerte (sconto più alto prima), le vostre cose, poi il resto (in negozio adesso, dai prossimi giorni,
+ * sempre, e in fondo quelli visti sul sito nelle settimane passate).
  */
 export function sezioniPerCategoria(righe, ora = new Date()) {
   const gruppo = (r) => {
