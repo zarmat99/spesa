@@ -307,11 +307,6 @@ button { cursor: pointer; }
 
 .indietro { display: inline-flex; align-items: center; gap: 2px; font-size: 15px; color: var(--testo-2); text-decoration: none; margin: -4px 0 8px -6px; padding: 4px 6px; }
 
-.prodotto { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 10px 0; }
-.prodotto.nuovo .prodotto-titolo::after { content: "nuovo"; margin-left: 8px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--attenzione-testo); background: var(--attenzione-sfondo); padding: 2px 6px; border-radius: 6px; vertical-align: 2px; }
-.prodotto-info { display: flex; flex-direction: column; gap: 1px; border: 0; background: none; text-align: left; padding: 4px 0; min-width: 0; }
-.prodotto-titolo { font-weight: 550; overflow-wrap: anywhere; }
-
 .prodotto-tipico { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 10px 0; align-items: center; }
 .prodotto-nome, .prodotto-numeri { display: flex; flex-direction: column; gap: 1px; }
 .prodotto-nome > span:first-child { font-weight: 550; overflow-wrap: anywhere; }
@@ -485,10 +480,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 
 /* ---------- prodotti Lidl (dal sito lidl.it) ---------- */
 
-.segmento-prodotti .scelta { display: flex; }
-.segmento-prodotti .scelta button { flex: 1; }
-
 .lidl-filtri { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.lidl-filtri.senza-sconti { grid-template-columns: minmax(0, 1fr); }
 .filtro-sconti {
   display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 8px 12px;
   border: 1px solid var(--linea-forte); border-radius: 10px; background: var(--superficie); color: var(--testo);
@@ -497,16 +490,25 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 .filtro-sconti .icona { width: 18px; height: 18px; }
 .filtro-sconti.attivo { background: var(--accento); border-color: var(--accento); color: var(--su-accento); font-weight: 650; }
 
-.lista.scheda.lidl > li.lidl-voce, .lista.lidl > li.lidl-voce { display: block; }
-.lidl-tocca {
-  display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 12px; align-items: center;
-  width: 100%; padding: 12px 0; border: 0; background: none; color: inherit; text-align: left;
+/* una riga dell'elenco unico: foto e testo (si toccano per il dettaglio), prezzo a destra, M ½ C sotto il testo */
+.lista.scheda.prodotti-tutti > li.riga-prodotto, .lista.lidl > li.riga-prodotto {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "apri prezzo" "scelta prezzo";
+  gap: 8px 10px; align-items: start; padding: 12px 0;
 }
-.lidl-tocca:active { opacity: 0.7; }
+.lista.scheda.prodotti-tutti > li.riga-prodotto.nuovo { margin: 0 -14px; padding: 12px 14px; }
+.riga-apri {
+  grid-area: apri; display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 10px; align-items: start;
+  width: 100%; padding: 0; border: 0; background: none; color: inherit; text-align: left;
+}
+.riga-apri:active { opacity: 0.7; }
+.riga-prodotto > .lidl-prezzo { grid-area: prezzo; padding-top: 2px; }
+.riga-prodotto > .scelta { grid-area: scelta; justify-self: start; margin-left: 66px; }
+.sezione-prodotti { content-visibility: auto; contain-intrinsic-size: auto 900px; }
 .lidl-foto {
-  display: grid; place-items: center; width: 64px; height: 48px; overflow: hidden;
+  display: grid; place-items: center; width: 56px; height: 42px; overflow: hidden;
   border-radius: 10px; background: #ffffff; box-shadow: 0 0 0 1px var(--bordo); color: #8f8f8a;
 }
+.lidl-foto.vuota { background: var(--superficie-2); box-shadow: none; color: var(--testo-2); }
 .lidl-foto img { width: 100%; height: 100%; object-fit: contain; }
 .lidl-foto.grande { width: 100%; height: auto; aspect-ratio: 4 / 3; max-height: 260px; border-radius: 14px; }
 .lidl-testo { display: flex; flex-direction: column; gap: 1px; min-width: 0; }

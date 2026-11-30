@@ -160,6 +160,206 @@ export function paroleChiave(nome) {
 }
 
 /**
+ * Di chi è un prodotto nuovo di uno scontrino secondo le scelte fatte sui prodotti Lidl
+ * (regoleLidl: { id: { chi, nome, marca } }). Solo se l'abbinamento è forte e senza dubbi.
+ */
+export function chiDaLidl(nome, regoleLidl) {
+  const voci = Object.entries(regoleLidl || {}).filter(([, r]) => r?.chi && r.nome).map(([id, r]) => ({ id, nome: r.nome, marca: r.marca || null, chi: r.chi }));
+  if (!voci.length || !nome) return null;
+  const chi = new Set();
+  for (const [id, a] of abbinaNostri(voci, [{ chiave: 'riga', nome }])) {
+    if (a.forte) chi.add(voci.find((v) => v.id === id).chi);
+  }
+  return chi.size === 1 ? [...chi][0] : null;
+}
+
+// ---------- un elenco solo: i prodotti Lidl e quelli dei vostri scontrini ----------
+
+/** Le categorie dell'app (quelle degli scontrini), nell'ordine di un supermercato; poi i reparti non alimentari. */
+export const ORDINE_CATEGORIE = [
+  'Frutta e verdura', 'Carne, pesce e proteine', 'Latticini e uova', 'Pane e forno', 'Pasta, riso e piatti pronti', 'Surgelati',
+  'Dispensa e condimenti', 'Colazione e dolci', 'Bevande', 'Vino e birra', 'Casa e igiene', 'Animali', 'Fiori e piante',
+  'Bambini e giocattoli', 'Abbigliamento', 'Cucina', 'Casa e arredo', 'Fai da te e giardino', 'Sport e tempo libero', 'Fuochi d\'artificio', 'Altro',
+];
+
+// le categorie del sito Lidl dentro quelle dell'app
+const CATEGORIA_APP = {
+  'Frutta e verdura': 'Frutta e verdura',
+  'Carne e pollame': 'Carne, pesce e proteine',
+  'Pesce e frutti di mare': 'Carne, pesce e proteine',
+  'Formaggi, latticini e uova': 'Latticini e uova',
+  Panetteria: 'Pane e forno',
+  'Piatti pronti': 'Pasta, riso e piatti pronti',
+  Surgelati: 'Surgelati',
+  Dispensa: 'Dispensa e condimenti',
+  'Uova e alimenti di base': 'Dispensa e condimenti',
+  'Olio, condimenti e salse': 'Dispensa e condimenti',
+  'Cereali e creme spalmabili': 'Colazione e dolci',
+  'Marmellata, confettura e miele': 'Colazione e dolci',
+  'Dolciumi e snack': 'Colazione e dolci',
+  'Caffè, tè e cacao': 'Colazione e dolci',
+  Bevande: 'Bevande',
+  'Vini, birre e liquori': 'Vino e birra',
+  'Igiene e bellezza': 'Casa e igiene',
+  Casa: 'Casa e igiene',
+  'Lavaggio e stiratura': 'Casa e igiene',
+  'Pulizia della casa': 'Casa e igiene',
+  'Articoli per animali': 'Animali',
+  'Prodotti per cani': 'Animali',
+  'Articoli per gatti': 'Animali',
+  'Fiori e piante': 'Fiori e piante',
+  'Fiori, piante e accessori per piante': 'Fiori e piante',
+  'Bebè e bambini': 'Bambini e giocattoli',
+  Giocattoli: 'Bambini e giocattoli',
+  'Attrezzature per neonati e bambini': 'Bambini e giocattoli',
+  'Camera per bambini e neonati': 'Bambini e giocattoli',
+  'Moda donna': 'Abbigliamento',
+  'Abbigliamento maschile': 'Abbigliamento',
+  'Abbigliamento per bambini': 'Abbigliamento',
+  'Abbigliamento per bambini 2-8 anni': 'Abbigliamento',
+  'Abbigliamento per bambini 9-15 anni': 'Abbigliamento',
+  'Cucina e cottura': 'Cucina',
+  'Griglie e accessori': 'Cucina',
+  'Allestimento della tavola e stoviglie': 'Cucina',
+  'Elettrodomestici per la cucina': 'Cucina',
+  'Cucina e sala da pranzo': 'Cucina',
+  'Riscaldamento e raffreddamento': 'Casa e arredo',
+  'Multimedia e tecnologia': 'Casa e arredo',
+  'Bellezza e cura del corpo': 'Casa e arredo',
+  Illuminazione: 'Casa e arredo',
+  Decorazione: 'Casa e arredo',
+  Soggiorno: 'Casa e arredo',
+  'Camera da letto': 'Casa e arredo',
+  'Auto e moto': 'Fai da te e giardino',
+  'Officina e ferramenta': 'Fai da te e giardino',
+  'Abbigliamento da lavoro': 'Fai da te e giardino',
+  'Utensili manuali': 'Fai da te e giardino',
+  'Attrezzature e utensili da giardino': 'Fai da te e giardino',
+  'Utensili a batteria': 'Fai da te e giardino',
+  'Utensili elettrici': 'Fai da te e giardino',
+  'Giardino e balcone': 'Fai da te e giardino',
+  'Salute e benessere': 'Sport e tempo libero',
+  Corsa: 'Sport e tempo libero',
+  'Abbigliamento sportivo': 'Sport e tempo libero',
+  'Campeggio e outdoor': 'Sport e tempo libero',
+  'Fuochi d\'artificio': 'Fuochi d\'artificio',
+};
+
+/** Categoria dell'app per un prodotto Lidl (una categoria nuova del sito resta col suo nome). */
+export function categoriaApp(p) {
+  return CATEGORIA_APP[p.categoria] || (p.reparto === 'casa' ? 'Altro' : p.categoria || 'Altro');
+}
+
+const STATI = { adesso: 0, presto: 1, fisso: 2 };
+
+/**
+ * Tutti i prodotti in un elenco solo. nostri: i prodotti degli scontrini
+ * [{ chiave, nome, volte, cents, ultima, categoria }]; lidl: il file offerte-lidl.json.
+ * Ogni vostro prodotto compare una volta sola: dentro il prodotto Lidl che gli corrisponde meglio
+ * (abbinamento forte), altrimenti da solo. Gli altri prodotti Lidl hanno una scelta tutta loro (regoleLidl),
+ * che vale quando li comprerete.
+ * Riga: { chiave, lidl, nostro, simile, chi, legame: { tipo: 'regola', nome } | { tipo: 'lidl', id, nome, marca }, categoria, nuovo }
+ */
+export function righeProdotti({ nostri = [], regole = {}, regoleLidl = {}, lidl = null } = {}, ora = new Date()) {
+  const vivi = (lidl?.prodotti || []).filter((p) => stato(p, ora) !== 'finito');
+  const ab = abbinaNostri(vivi, nostri);
+  const perChiave = new Map(nostri.map((n) => [n.chiave, n]));
+
+  // per ogni vostro prodotto, il prodotto Lidl più adatto tra quelli che gli corrispondono del tutto
+  const migliore = new Map();
+  const peso = (p) => [STATI[stato(p, ora)] ?? 3, -sconto(p), paroleChiave(p.nome).length, p.nome];
+  const prima = (a, b) => {
+    const x = peso(a), y = peso(b);
+    for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] < y[i];
+    return false;
+  };
+  for (const p of vivi) {
+    const a = ab.get(p.id);
+    if (!a?.forte || !perChiave.has(a.chiave)) continue;
+    const finora = migliore.get(a.chiave);
+    if (!finora || prima(p, finora)) migliore.set(a.chiave, p);
+  }
+  const uniti = new Map([...migliore].map(([chiave, p]) => [p.id, chiave]));
+
+  const righe = [];
+  for (const p of vivi) {
+    const chiave = uniti.get(p.id);
+    if (chiave) {
+      const n = perChiave.get(chiave);
+      righe.push({ chiave: `l:${p.id}`, lidl: p, nostro: n, simile: null, chi: regole[chiave] || null, legame: { tipo: 'regola', nome: chiave }, categoria: n.categoria || categoriaApp(p), nuovo: !regole[chiave] });
+    } else {
+      const a = ab.get(p.id);
+      righe.push({
+        chiave: `l:${p.id}`, lidl: p, nostro: null, simile: a ? perChiave.get(a.chiave) || null : null,
+        chi: regoleLidl[p.id]?.chi || null, legame: { tipo: 'lidl', id: p.id, nome: p.nome, marca: p.marca || null },
+        categoria: categoriaApp(p), nuovo: false,
+      });
+    }
+  }
+  for (const n of nostri) {
+    if (migliore.has(n.chiave)) continue;
+    righe.push({ chiave: `r:${n.chiave}`, lidl: null, nostro: n, simile: null, chi: regole[n.chiave] || null, legame: { tipo: 'regola', nome: n.chiave }, categoria: n.categoria || 'Altro', nuovo: !regole[n.chiave] });
+  }
+  return righe;
+}
+
+const testoRiga = new WeakMap();
+function pagliaioRiga(r) {
+  let t = testoRiga.get(r);
+  if (!t) {
+    t = ` ${normalizza([r.lidl?.marca, r.lidl?.nome, r.nostro?.nome, r.nostro?.chiave, r.categoria, r.lidl?.categoria].filter(Boolean).join(' '))} `;
+    testoRiga.set(r, t);
+  }
+  return t;
+}
+
+/** Filtri dell'elenco: filtro ('tutti' | 'nessuno' | 'comprati' | 'lui' | 'lei' | 'diviso'), categoria, cerca, soloSconti. */
+export function filtraRighe(righe, { filtro = 'tutti', categoria = '', cerca = '', soloSconti = false } = {}) {
+  const parole = normalizza(cerca || '').split(' ').filter(Boolean);
+  return righe.filter((r) => {
+    if (filtro === 'nessuno' && !r.nuovo) return false;
+    if (filtro === 'comprati' && !r.nostro) return false;
+    if (['lui', 'lei', 'diviso'].includes(filtro) && r.chi !== filtro) return false;
+    if (categoria && r.categoria !== categoria) return false;
+    if (soloSconti && !(r.lidl && sconto(r.lidl) > 0)) return false;
+    if (parole.length) {
+      const t = pagliaioRiga(r);
+      if (!parole.every((w) => t.includes(` ${w}`))) return false;
+    }
+    return true;
+  });
+}
+
+/**
+ * Sezioni per categoria, nell'ordine di un supermercato. Dentro: da assegnare, poi le vostre cose in offerta,
+ * le altre offerte (sconto più alto prima), le vostre cose, poi il resto (in negozio adesso, dai prossimi giorni, sempre).
+ */
+export function sezioniPerCategoria(righe, ora = new Date()) {
+  const gruppo = (r) => {
+    if (r.nuovo) return 0;
+    const s = r.lidl ? sconto(r.lidl) : 0;
+    if (r.nostro && s) return 1;
+    if (s) return 2;
+    if (r.nostro) return 3;
+    return 4 + (STATI[stato(r.lidl, ora)] ?? 3);
+  };
+  const confronta = (a, b) => gruppo(a) - gruppo(b)
+    || (b.lidl ? sconto(b.lidl) : 0) - (a.lidl ? sconto(a.lidl) : 0)
+    || (b.nostro?.volte || 0) - (a.nostro?.volte || 0)
+    || String(a.lidl?.dal || '').localeCompare(String(b.lidl?.dal || ''))
+    || (a.lidl?.nome || a.nostro?.nome || '').localeCompare(b.lidl?.nome || b.nostro?.nome || '', 'it');
+  const perCategoria = new Map();
+  for (const r of righe) {
+    if (!perCategoria.has(r.categoria)) perCategoria.set(r.categoria, []);
+    perCategoria.get(r.categoria).push(r);
+  }
+  const posto = (c) => { const i = ORDINE_CATEGORIE.indexOf(c); return i < 0 ? ORDINE_CATEGORIE.length : i; };
+  return [...perCategoria]
+    .sort(([a], [b]) => posto(a) - posto(b) || a.localeCompare(b, 'it'))
+    .map(([categoria, lista]) => ({ categoria, righe: lista.sort(confronta) }));
+}
+
+/**
  * Abbina ai prodotti Lidl quelli che comprate (nostri: [{ chiave, nome, volte, chi }]).
  * Regola: la prima parola (il "che cos'è") deve essere la stessa; poi
  *  - forte: tutte le parole del vostro prodotto stanno nel nome Lidl ("Rucola" ~ "Rucola Bio");

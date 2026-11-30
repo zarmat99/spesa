@@ -9,7 +9,9 @@ const anno = (s) => (s.data || s.id || '').slice(0, 4) || 'senza-data';
 /** In quale file va ogni operazione. */
 export function fileDi(op, args) {
   switch (op) {
-    case 'regola': return 'regole.json';
+    case 'regola':
+    case 'regolaLidl':
+      return 'regole.json';
     case 'prodotto': return 'catalogo.json';
     case 'padroneMetodo':
     case 'rimborso':
@@ -51,6 +53,15 @@ const OPERAZIONI = {
     const regole = { ...d.regole };
     if (chi) regole[nome] = chi; else delete regole[nome];
     return { ...d, regole: ordinaOggetto(regole) };
+  },
+  /**
+   * Di chi è un prodotto del sito Lidl non ancora comprato: vale quando comparirà in uno scontrino.
+   * chi = lui | lei | diviso | null (toglie la scelta). Si tiene il nome per riconoscerlo anche dopo l'offerta.
+   */
+  regolaLidl(d, { id, nome, marca = null, chi }) {
+    const lidl = { ...(d.lidl || {}) };
+    if (chi) lidl[String(id)] = { chi, nome, ...(marca ? { marca } : {}) }; else delete lidl[String(id)];
+    return { ...d, lidl: ordinaOggetto(lidl) };
   },
   /** Nome leggibile e categoria di un prodotto. */
   prodotto(d, { nome, info }) {
@@ -119,6 +130,7 @@ export function messaggio(ops, chiScrive, nomi = {}) {
   const parti = ops.map(({ op, args }) => {
     switch (op) {
       case 'regola': return `${args.nome} → ${NOMI_CHI[args.chi] || 'da assegnare'}`;
+      case 'regolaLidl': return `${args.nome} (Lidl) → ${NOMI_CHI[args.chi] || 'nessuno'}`;
       case 'prodotto': return `${args.nome}: ${[args.info.nome, args.info.categoria].filter(Boolean).join(', ')}`;
       case 'padroneMetodo': return `${args.nome || args.metodo} → ${NOMI_CHI[args.chi] || 'non so'}`;
       case 'persona': return `nome: ${args.nome}`;

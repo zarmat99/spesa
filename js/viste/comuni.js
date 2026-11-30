@@ -1,12 +1,33 @@
 // Pezzi in comune tra le pagine.
 
 import { h, scelta, pallino } from '../dom.js';
-import { nomeLeggibile, mesiPresenti } from '../modello.js';
-import { formatMese, formatMeseBreve } from '../util.js';
+import { nomeLeggibile, mesiPresenti, indovinaCategoria } from '../modello.js';
+import { formatMese, formatMeseBreve, cent } from '../util.js';
 
 /** Nome leggibile di un prodotto (dal catalogo, altrimenti ricavato dal nome sullo scontrino). */
 export function leggibile(ctx, nome) {
   return ctx.dati.catalogo[nome]?.nome || nomeLeggibile(nome);
+}
+
+/** I prodotti dei vostri scontrini: { chiave (nome sullo scontrino), nome, volte (in quante spese), cents, ultima, categoria }. */
+export function nostriProdotti(ctx) {
+  const { dati } = ctx;
+  const mappa = new Map();
+  for (const s of dati.scontrini) {
+    const visti = new Set();
+    for (const a of s.articoli) {
+      if (!mappa.has(a.nome)) mappa.set(a.nome, { chiave: a.nome, volte: 0, cents: 0, ultima: '' });
+      const p = mappa.get(a.nome);
+      if (!visti.has(a.nome)) { p.volte += 1; visti.add(a.nome); }
+      p.cents += cent(a.netto);
+      if (s.data > p.ultima) p.ultima = s.data;
+    }
+  }
+  return [...mappa.values()].map((p) => ({
+    ...p,
+    nome: leggibile(ctx, p.chiave),
+    categoria: dati.catalogo[p.chiave]?.categoria || indovinaCategoria(p.chiave, dati.catalogo),
+  }));
 }
 
 /** Opzioni Lui / Diviso / Lei per il controllo a scelta. */

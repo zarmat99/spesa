@@ -6,6 +6,10 @@ import { leggiScontrino, unisciRighe } from '../lettura.js';
 import { allineaNomi, indovinaCategoria, nomeLeggibile, nomeMetodo, eCarta } from '../modello.js';
 import { formatEuro, formatGiorno, cent, euro, leggiImporto, formatNumero } from '../util.js';
 import { leggibile, opzioniChi } from './comuni.js';
+import { chiDaLidl } from '../offerte.js';
+
+/** Per un prodotto mai visto: la scelta M, ½ o C fatta prima sul prodotto Lidl corrispondente, se c'è. */
+const sceltaDaLidl = (ctx, a) => (ctx.dati.regole[a.nome] ? null : chiDaLidl(leggibile(ctx, a.nome), ctx.dati.regoleLidl));
 
 const SENZA_PADRONE = ['contanti', 'carta', 'buoni_pasto'];
 
@@ -188,7 +192,7 @@ function faseRevisione(ctx) {
     ? h('ul', { class: 'lista scheda' }, s.pagamenti.map((p, i) => rigaPagamento(ctx, b, p, i)))
     : h('p', { class: 'nota fuori' }, 'Non ho trovato i pagamenti.'));
 
-  const nuovi = s.articoli.filter((a) => !dati.regole[a.nome] && !b.scelte.righe[a.riga]).length;
+  const nuovi = s.articoli.filter((a) => !dati.regole[a.nome] && !b.scelte.righe[a.riga] && !sceltaDaLidl(ctx, a)).length;
   const salvabile = !esistente && !b.documentiDiversi && s.data && s.articoli.length && s.totale != null;
 
   return h('div', { class: 'vista' },
@@ -212,7 +216,8 @@ function faseRevisione(ctx) {
 function rigaArticolo(ctx, b, a, i) {
   const { regole } = ctx.dati;
   const regola = regole[a.nome] || null;
-  const scelto = b.scelte.righe[a.riga] || regola;
+  const daLidl = sceltaDaLidl(ctx, a);
+  const scelto = b.scelte.righe[a.riga] || regola || daLidl;
   const nuovo = !regola;
   const sconto = a.sconti.reduce((t, x) => t + cent(x.importo), 0);
   const corretto = (b.controlli.correzioni || []).some((x) => x.riga === a.riga || (x.nome || '').startsWith(a.nome));
@@ -224,6 +229,7 @@ function rigaArticolo(ctx, b, a, i) {
           a.nome,
           a.quantita !== 1 || a.unita === 'kg' ? `${a.unita === 'kg' ? `${a.quantita.toLocaleString('it-IT')} kg` : `${a.quantita} pz`} × ${formatNumero(cent(a.prezzo_unitario))}` : null,
           sconto ? `sconto ${formatNumero(sconto)}` : null,
+          daLidl && !b.scelte.righe[a.riga] ? 'scelto nei prodotti Lidl' : null,
         ].filter(Boolean).join(' · '))),
       h('span', { class: 'importo' }, formatEuro(cent(a.netto)))),
     scelta({
@@ -342,8 +348,8 @@ async function salva(ctx) {
   s.aggiunto = new Date().toISOString();
   const regoleNuove = new Map();
   for (const a of s.articoli) {
-    const scelto = b.scelte.righe[a.riga];
     const regola = dati.regole[a.nome];
+    const scelto = b.scelte.righe[a.riga] || (regola ? null : sceltaDaLidl(ctx, a));
     if (!regola) { if (scelto) regoleNuove.set(a.nome, scelto); } else if (scelto && scelto !== regola) a.chi = scelto;
   }
   const metodiNuovi = new Map();
