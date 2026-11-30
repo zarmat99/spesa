@@ -1,10 +1,10 @@
-// Impostazioni: nomi, carte, rimborsi; password e chiave e "questo browser" come nell'app Casa; copia dei dati.
+// Impostazioni: nomi, carte, pareggi (con le note); password e chiave e "questo browser" come nell'app Casa; copia dei dati.
 
 import { h, icona, bottone, conferma, messaggio, sezione, scelta, pallino } from '../dom.js';
 import { nomeMetodo } from '../modello.js';
 import { formatEuro, formatGiorno, cent } from '../util.js';
 import { salvaChi, salvaConfig, cancellaTutto, testoFile } from '../archivio.js';
-import { opzioniChi } from './comuni.js';
+import { opzioniChi, apriNotaPareggio } from './comuni.js';
 import { VERSIONE } from '../versione.js';
 import { apriCambiaPassword, apriRinnovaChiave, dataLunga } from './password.js';
 
@@ -44,19 +44,25 @@ export function vistaImpostazioni(ctx) {
     : h('p', { class: 'nota fuori' }, 'Le carte compaiono quando aggiungi uno scontrino.'));
 
   const rimborsi = dati.rimborsi.length
-    ? sezione('Soldi restituiti', h('ul', { class: 'lista scheda' }, [...dati.rimborsi].reverse().map((r) => h('li', { class: 'riga-impostazione' },
+    ? sezione('Pareggi', h('ul', { class: 'lista scheda pareggi' }, [...dati.rimborsi].reverse().map((r) => h('li', { class: 'riga-impostazione riga-pareggio' },
       h('div', { class: 'riga-principale' },
         h('span', {}, `${ctx.nome(r.da)} → ${ctx.nome(r.a)}`),
-        h('span', { class: 'nota' }, formatGiorno(`${r.data}T00:00`, true))),
+        h('span', { class: 'nota' }, formatGiorno(`${r.data}T00:00`, true)),
+        r.nota ? h('span', { class: 'nota nota-pareggio' }, r.nota) : null),
       h('span', { class: 'importo' }, formatEuro(cent(r.importo))),
-      h('button', {
-        type: 'button', class: 'bottone-icona', 'aria-label': 'Togli questo rimborso',
-        onClick: async () => {
-          if (await conferma({ titolo: 'Togliere il rimborso?', testo: `${ctx.nome(r.da)} → ${ctx.nome(r.a)}, ${formatEuro(cent(r.importo))}.`, si: 'Togli', pericolo: true })) {
-            ctx.modifica('togliRimborso', { id: r.id });
-          }
-        },
-      }, icona('cestino'))))))
+      h('div', { class: 'azioni-riga' },
+        h('button', {
+          type: 'button', class: 'bottone-icona', 'aria-label': r.nota ? 'Cambia la nota del pareggio' : 'Scrivi una nota sul pareggio',
+          onClick: () => apriNotaPareggio(ctx, r),
+        }, icona('matita')),
+        h('button', {
+          type: 'button', class: 'bottone-icona', 'aria-label': 'Togli questo pareggio',
+          onClick: async () => {
+            if (await conferma({ titolo: 'Togliere il pareggio?', testo: `${ctx.nome(r.da)} → ${ctx.nome(r.a)}, ${formatEuro(cent(r.importo))}.`, si: 'Togli', pericolo: true })) {
+              ctx.modifica('togliRimborso', { id: r.id });
+            }
+          },
+        }, icona('cestino')))))))
     : null;
 
   // ---- come in Casa: "Password e chiave" e "Questo browser" ----

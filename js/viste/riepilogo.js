@@ -4,7 +4,7 @@ import { h, scelta, bottone, apriFoglio, messaggio, sezione, icona, pallino } fr
 import { calcola, daFare, saldoComplessivo, analizzaScontrino, chiPagamento, nomeMetodo, pagamentoDaVerificare, pagamentoInAttesa } from '../modello.js';
 import { barraParti, legenda } from '../grafici.js';
 import { formatEuro, formatGiorno, formatOra, leggiImporto, euro, idCasuale, cent } from '../util.js';
-import { selettorePeriodo, opzioniChi, nomePeriodo, vuoto } from './comuni.js';
+import { selettorePeriodo, opzioniChi, nomePeriodo, vuoto, apriNotaPareggio, pareggioBreve } from './comuni.js';
 
 const ULTIME = 5;
 
@@ -132,29 +132,44 @@ function schedaSaldo(ctx) {
   return h('section', { class: 'scheda saldo' },
     h('h2', { class: 'titolo-scheda' }, 'Chi deve a chi'),
     h('p', { class: 'nota' }, 'Su tutti gli scontrini, togliendo i soldi già restituiti.'),
-    ...corpo, righePagato, daVerificare);
+    ...corpo, righePagato, ultimoPareggio(ctx), daVerificare);
+}
+
+/** L'ultimo pareggio con la sua nota (si tocca per scriverla o cambiarla); tutti i pareggi sono in Impostazioni. */
+function ultimoPareggio(ctx) {
+  const r = [...(ctx.dati.rimborsi || [])].sort((a, b) => a.data.localeCompare(b.data)).at(-1);
+  if (!r) return null;
+  return h('button', { type: 'button', class: 'riga-tocco pareggio', onClick: () => apriNotaPareggio(ctx, r) },
+    h('div', { class: 'riga-principale' },
+      h('span', {}, `Ultimo pareggio: ${pareggioBreve(ctx, r)}`),
+      h('span', { class: r.nota ? 'nota nota-pareggio' : 'nota' }, r.nota || 'Tocca per aggiungere una nota')),
+    h('span', { class: 'importo' }, formatEuro(cent(r.importo))),
+    icona('matita'));
 }
 
 function segnaRimborso(ctx, da, a, cents) {
   apriFoglio({
-    titolo: 'Soldi restituiti',
+    titolo: 'Pareggio',
     contenuto: (chiudi) => {
       const importo = h('input', { id: 'rimborso-importo', type: 'text', inputmode: 'decimal', value: (cents / 100).toFixed(2).replace('.', ','), autocomplete: 'off' });
       const oggi = new Date();
       const data = h('input', { id: 'rimborso-data', type: 'date', value: `${oggi.getFullYear()}-${String(oggi.getMonth() + 1).padStart(2, '0')}-${String(oggi.getDate()).padStart(2, '0')}` });
+      const nota = h('textarea', { id: 'rimborso-nota', class: 'campo-nota', rows: '2', maxlength: '300', placeholder: 'Per esempio: in contanti, o con un bonifico' });
       return h('form', {
         class: 'modulo', onSubmit: (e) => {
           e.preventDefault();
           const c = leggiImporto(importo.value);
           if (!c || c <= 0) { messaggio('Scrivi un importo, per esempio 114,46', 'errore'); return; }
-          ctx.modifica('rimborso', { rimborso: { id: idCasuale(), data: data.value || new Date().toISOString().slice(0, 10), da, a, importo: euro(c) } });
+          const testo = nota.value.trim();
+          ctx.modifica('rimborso', { rimborso: { id: idCasuale(), data: data.value || new Date().toISOString().slice(0, 10), da, a, importo: euro(c), ...(testo ? { nota: testo } : {}) } });
           chiudi();
           messaggio(`Segnato: ${ctx.nome(da)} ha dato ${formatEuro(c)} a ${ctx.nome(a)}`, 'ok');
         },
       },
-      h('p', {}, `${ctx.nome(da)} ha dato i soldi a ${ctx.nome(a)}. Il saldo riparte da qui.`),
+      h('p', {}, `${ctx.nome(da)} ha dato i soldi a ${ctx.nome(a)}, o avete pareggiato in un altro modo (scrivetelo nella nota). Il saldo riparte da qui.`),
       h('label', { for: 'rimborso-importo' }, 'Importo (€)'), importo,
       h('label', { for: 'rimborso-data' }, 'Quando'), data,
+      h('label', { for: 'rimborso-nota' }, 'Nota (facoltativa)'), nota,
       h('div', { class: 'azioni' }, h('button', { type: 'submit', class: 'bottone primario' }, 'Segna')));
     },
   });

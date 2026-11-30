@@ -1,8 +1,37 @@
 // Pezzi in comune tra le pagine.
 
-import { h, scelta, pallino } from '../dom.js';
+import { h, scelta, pallino, apriFoglio, messaggio } from '../dom.js';
 import { nomeLeggibile, mesiPresenti, indovinaCategoria } from '../modello.js';
-import { formatMese, formatMeseBreve, cent } from '../util.js';
+import { formatMese, formatMeseBreve, formatEuro, formatGiorno, cent } from '../util.js';
+
+/** Un pareggio in una riga: "<chi ha dato> → <chi ha ricevuto>, lun 30 nov", con i vostri nomi. */
+export function pareggioBreve(ctx, r) {
+  return `${ctx.nome(r.da)} → ${ctx.nome(r.a)}, ${formatGiorno(`${r.data}T00:00`).toLowerCase()}`;
+}
+
+/** Nota di un pareggio, per ricordarsi com'è stato fatto ("in contanti", "con un bonifico"...). Vuota: si toglie. */
+export function apriNotaPareggio(ctx, r) {
+  apriFoglio({
+    titolo: 'Nota del pareggio',
+    contenuto: (chiudi) => {
+      const nota = h('textarea', { id: 'pareggio-nota', class: 'campo-nota', rows: '3', maxlength: '300', value: r.nota || '' });
+      return h('form', {
+        class: 'modulo',
+        onSubmit: (e) => {
+          e.preventDefault();
+          const testo = nota.value.trim();
+          chiudi();
+          if (testo === (r.nota || '')) return;
+          ctx.modifica('notaRimborso', { id: r.id, data: r.data, nota: testo });
+          messaggio(testo ? 'Nota salvata' : 'Nota tolta', 'ok');
+        },
+      },
+      h('p', {}, `${pareggioBreve(ctx, r)}: ${formatEuro(cent(r.importo))}.`),
+      h('label', { for: 'pareggio-nota' }, 'Nota'), nota,
+      h('div', { class: 'azioni' }, h('button', { type: 'submit', class: 'bottone primario' }, 'Salva')));
+    },
+  });
+}
 
 /** Nome leggibile di un prodotto (dal catalogo, altrimenti ricavato dal nome sullo scontrino). */
 export function leggibile(ctx, nome) {

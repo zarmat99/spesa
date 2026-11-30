@@ -15,6 +15,7 @@ export function fileDi(op, args) {
     case 'prodotto': return 'catalogo.json';
     case 'padroneMetodo':
     case 'rimborso':
+    case 'notaRimborso':
     case 'togliRimborso':
       return 'pagamenti.json';
     case 'persona': return 'impostazioni.json';
@@ -76,11 +77,23 @@ const OPERAZIONI = {
     const nuovo = { ...vecchio, nome: vecchio.nome || nome || metodo, chi: chi || null };
     return { ...d, metodi: { ...d.metodi, [metodo]: nuovo } };
   },
-  /** Soldi dati dall'uno all'altra per pareggiare i conti: { id, data, da, a, importo (euro) }. */
+  /** Pareggio: soldi dati dall'uno all'altra (o conti pareggiati in altro modo): { id, data, da, a, importo (euro), nota? }. */
   rimborso(d, { rimborso }) {
     const rimborsi = d.rimborsi || [];
     if (rimborsi.some((x) => x.id === rimborso.id)) return d;
     return { ...d, rimborsi: [...rimborsi, rimborso].sort((a, b) => a.data.localeCompare(b.data)) };
+  },
+  /** Nota di un pareggio ("in contanti", "con un bonifico"...); vuota la toglie. Se il pareggio non c'è più, non cambia niente. */
+  notaRimborso(d, { id, nota }) {
+    const testo = String(nota || '').trim();
+    return {
+      ...d,
+      rimborsi: (d.rimborsi || []).map((x) => {
+        if (x.id !== id) return x;
+        const { nota: _vecchia, ...resto } = x;
+        return testo ? { ...resto, nota: testo } : resto;
+      }),
+    };
   },
   togliRimborso(d, { id }) {
     return { ...d, rimborsi: (d.rimborsi || []).filter((x) => x.id !== id) };
@@ -135,6 +148,10 @@ export function messaggio(ops, chiScrive, nomi = {}) {
       case 'padroneMetodo': return `${args.nome || args.metodo} → ${NOMI_CHI[args.chi] || 'non so'}`;
       case 'persona': return `nome: ${args.nome}`;
       case 'rimborso': return `rimborso di ${formatEuro(cent(args.rimborso.importo))} (${NOMI_CHI[args.rimborso.da]} → ${NOMI_CHI[args.rimborso.a]})`;
+      case 'notaRimborso': {
+        const del = args.data ? `del ${args.data.split('-').reverse().slice(0, 2).join('/')}` : args.id;
+        return String(args.nota || '').trim() ? `nota del pareggio ${del}: ${String(args.nota).trim()}` : `tolta la nota del pareggio ${del}`;
+      }
       case 'togliRimborso': return `tolto il rimborso ${args.id}`;
       case 'aggiungiScontrino': return `scontrino del ${args.scontrino.data.slice(0, 10).split('-').reverse().join('/')} (${formatEuro(cent(args.scontrino.totale))})`;
       case 'eliminaScontrino': return `tolto lo scontrino ${args.id}`;
