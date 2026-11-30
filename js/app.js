@@ -303,10 +303,15 @@ async function avvia() {
 // ---------- aggiornamenti dell'app (service worker) ----------
 
 function registraServiceWorker() {
-  if (!('serviceWorker' in navigator) || location.protocol !== 'https:') return;
+  // i service worker vivono solo in un contesto sicuro: https (GitHub Pages) o il computer stesso (collaudi)
+  if (!('serviceWorker' in navigator) || !window.isSecureContext) return;
   // Si ricarica solo quando lo chiede chi usa l'app ("tocca per aggiornare"): alla prima apertura
   // il service worker prende il controllo della pagina, e ricaricare lì cancellerebbe quello che si sta scrivendo.
   let aggiornamentoChiesto = false;
+  // È una versione nuova solo se la pagina era già servita da una versione precedente. Non basta guardare
+  // "controller" quando il service worker arriva a "installed": Safari (WebKit), alla prima apertura, dà il
+  // controllo della pagina prima di dire "installed", e l'app offriva una "nuova versione" che non c'era.
+  const eraControllata = Boolean(navigator.serviceWorker.controller);
   navigator.serviceWorker.register('./sw.js').then((reg) => {
     const offri = (sw) => {
       if (document.querySelector('.nuova-versione')) return;
@@ -320,7 +325,7 @@ function registraServiceWorker() {
     reg.addEventListener('updatefound', () => {
       const nuovo = reg.installing;
       nuovo?.addEventListener('statechange', () => {
-        if (nuovo.state === 'installed' && navigator.serviceWorker.controller) offri(nuovo);
+        if (nuovo.state === 'installed' && eraControllata) offri(nuovo);
       });
     });
   }).catch(() => {});
