@@ -10,6 +10,7 @@ import * as O from '../offerte.js';
 import { opzioniChi, vuoto, nostriProdotti } from './comuni.js';
 
 const SITO = /^https:\/\/www\.lidl\.it\//;
+const RIGHE_PER_SEZIONE = 8; // oltre, "Mostra tutti": la pagina resta svelta anche con più di 600 prodotti
 const euro = (x) => formatEuro(cent(x));
 /** "1 kg = 7,23 €" non va mai a capo nel mezzo; "400 g" nemmeno. */
 const unito = (t) => (t ? t.replace(/ = /g, ' = ').replace(/(\d) (?=[^\d\s])/g, '$1 ') : t);
@@ -30,14 +31,34 @@ const nomeRiga = (r) => (r.lidl ? r.lidl.nome : r.nostro.nome);
 
 // ---------- pezzi della riga ----------
 
+// Le foto (circa 115 KB l'una) si scaricano solo quando stanno per comparire sullo schermo.
+// Con loading="lazy" Safari le scarica quasi tutte subito: qui decide un IntersectionObserver, uguale per tutti.
+let osservatore = null;
+export function osservaFoto() {
+  osservatore?.disconnect(); // le righe di prima non ci sono più: niente riferimenti appesi
+  osservatore = typeof IntersectionObserver === 'function'
+    ? new IntersectionObserver((voci) => {
+      for (const v of voci) {
+        if (!v.isIntersecting) continue;
+        v.target.src = v.target.dataset.src;
+        osservatore.unobserve(v.target);
+      }
+    }, { rootMargin: '600px 0px' })
+    : null;
+}
+
 export function foto(p, classe, grande = false) {
   const scatola = h('span', { class: `${classe}${p?.immagine ? '' : ' vuota'}`, 'aria-hidden': 'true' });
   if (p?.immagine && SITO.test(p.immagine)) {
-    scatola.append(h('img', {
-      src: p.immagine, alt: '', loading: grande ? 'eager' : 'lazy', decoding: 'async', referrerpolicy: 'no-referrer',
+    const rinvio = !grande && osservatore;
+    const img = h('img', {
+      src: rinvio ? null : p.immagine, 'data-src': rinvio ? p.immagine : null,
+      alt: '', loading: grande ? 'eager' : 'lazy', decoding: 'async', referrerpolicy: 'no-referrer',
       width: grande ? '400' : '80', height: grande ? '300' : '60',
       onError: (e) => e.target.remove(), // senza rete o immagine sparita: resta il riquadro
-    }));
+    });
+    if (rinvio) osservatore.observe(img);
+    scatola.append(img);
   } else {
     scatola.append(icona(p ? 'etichetta' : 'tipica'));
   }
@@ -167,6 +188,7 @@ function modificaProdotto(ctx, r) {
 export function vistaProdotti(ctx) {
   const { ui, dati } = ctx;
   const ora = new Date();
+  osservaFoto();
   const righe = righeDi(ctx, ora);
   if (!righe.length) return h('div', { class: 'vista' }, vuoto('Ancora nessun prodotto', 'I prodotti compaiono quando aggiungi uno scontrino.'));
   ui.prodottiFiltro ??= 'tutti';
@@ -226,6 +248,21 @@ export function vistaProdotti(ctx) {
     onClick: () => { ui.prodottiSconti = !ui.prodottiSconti; ctx.ridisegna(); },
   }, icona('etichetta'), h('span', {}, `In sconto ${conta.sconti}`)) : null;
 
+  // per sezione le prime righe (le vostre in offerta e gli sconti migliori); il resto con "Mostra tutti"
+  ui.prodottiAperte ??= [];
+  const tutteAperte = Boolean(ui.prodottiCategoria || ui.prodottiCerca.trim() || ui.prodottiFiltro === 'nessuno');
+  const sezione = (s) => {
+    const aperta = tutteAperte || ui.prodottiAperte.includes(s.categoria) || s.righe.length <= RIGHE_PER_SEZIONE + 2;
+    const mostrate = aperta ? s.righe : s.righe.slice(0, RIGHE_PER_SEZIONE);
+    return h('section', { class: 'sezione sezione-prodotti', dataset: { categoria: s.categoria } },
+      h('h2', { class: 'titolo-sezione con-totale' }, h('span', {}, s.categoria), h('span', {}, String(s.righe.length))),
+      h('ul', { class: 'lista scheda prodotti-tutti' }, mostrate.map((r) => rigaProdotto(ctx, r, ora))),
+      aperta ? null : h('div', { class: 'azioni fuori' }, bottone(`Mostra tutti i ${s.righe.length}`, () => {
+        ui.prodottiAperte.push(s.categoria);
+        ctx.ridisegna();
+      }, { tipo: 'testo', classe: 'mostra-tutti' })));
+  };
+
   const nuovi = conta.nessuno && !['lui', 'lei', 'diviso'].includes(ui.prodottiFiltro);
   return h('div', { class: 'vista' },
     dati.lidl?.aggiornato
@@ -235,9 +272,5 @@ export function vistaProdotti(ctx) {
     h('div', { class: 'filtri' }, filtri),
     h('div', { class: `lidl-filtri${soloSconti ? '' : ' senza-sconti'}` }, sceltaCategoria, soloSconti),
     nuovi ? h('p', { class: 'nota fuori' }, `${conta.nessuno === 1 ? 'Un prodotto da assegnare' : `${conta.nessuno} prodotti da assegnare`}: tocca ${ctx.nome('lui').slice(0, 1)}, ½ o ${ctx.nome('lei').slice(0, 1)}. Vale per tutti gli scontrini.`) : null,
-    ...(sezioni.length
-      ? sezioni.map((s) => h('section', { class: 'sezione sezione-prodotti', dataset: { categoria: s.categoria } },
-        h('h2', { class: 'titolo-sezione con-totale' }, h('span', {}, s.categoria), h('span', {}, String(s.righe.length))),
-        h('ul', { class: 'lista scheda prodotti-tutti' }, s.righe.map((r) => rigaProdotto(ctx, r, ora)))))
-      : [vuoto('Nessun prodotto', 'Prova un\'altra parola o togli un filtro.')]));
+    ...(sezioni.length ? sezioni.map(sezione) : [vuoto('Nessun prodotto', 'Prova un\'altra parola o togli un filtro.')]));
 }

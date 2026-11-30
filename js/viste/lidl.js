@@ -3,12 +3,13 @@
 
 import { h, icona, bottone } from '../dom.js';
 import * as O from '../offerte.js';
-import { righeDi, rigaProdotto } from './prodotti.js';
+import { righeDi, rigaProdotto, osservaFoto } from './prodotti.js';
 
 export function schedaLidl(ctx) {
   const lidl = ctx.dati.lidl;
   if (!lidl?.prodotti?.length) return null;
   const ora = new Date();
+  osservaFoto();
   const vostri = righeDi(ctx, ora)
     .filter((r) => r.lidl && r.nostro && ['adesso', 'presto'].includes(O.stato(r.lidl, ora)) && O.sconto(r.lidl) > 0)
     .sort((a, b) => (O.stato(a.lidl, ora) === 'adesso' ? 0 : 1) - (O.stato(b.lidl, ora) === 'adesso' ? 0 : 1) || O.sconto(b.lidl) - O.sconto(a.lidl));

@@ -238,7 +238,12 @@ async function avviaArchivio(config) {
   app.config = config;
   app.archivio = new Archivio(config);
   app.archivio.on((ev) => {
-    if (ev.tipo === 'salvataggio') app.stato = 'salvataggio';
+    if (ev.tipo === 'salvataggio') {
+      // comincia il salvataggio: i dati sono gli stessi, cambia solo la scritta in alto
+      app.stato = 'salvataggio';
+      const vecchia = radice().querySelector('header.testata');
+      if (vecchia) { vecchia.replaceWith(testata(vecchia.querySelector('h1')?.textContent || 'Spesa', null)); return; }
+    }
     if (ev.tipo === 'salvato' || ev.tipo === 'aggiornato') app.stato = 'pronto';
     if (ev.tipo === 'errore') {
       app.stato = 'errore';
