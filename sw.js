@@ -1,7 +1,7 @@
 // Service worker: l'app si apre anche senza rete; il lettore di testo resta sul telefono dopo il primo uso.
 // Le chiamate a GitHub non passano mai da qui (niente cache dei dati).
 
-const VERSIONE = 'spesa-1.6.1'; // da cambiare a ogni pubblicazione (insieme a js/versione.js)
+const VERSIONE = 'spesa-1.6.2'; // da cambiare a ogni pubblicazione (insieme a js/versione.js)
 const LETTORE = 'spesa-lettore-tesseract-7.0.0';
 
 const GUSCIO = [

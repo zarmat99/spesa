@@ -10,7 +10,6 @@ import * as O from '../offerte.js';
 import { opzioniChi, vuoto, nostriProdotti } from './comuni.js';
 
 const SITO = /^https:\/\/www\.lidl\.it\//;
-const RIGHE_PER_SEZIONE = 8; // oltre, "Mostra tutti": la pagina resta svelta anche con più di 600 prodotti
 const euro = (x) => formatEuro(cent(x));
 /** "1 kg = 7,23 €" non va mai a capo nel mezzo; "400 g" nemmeno. */
 const unito = (t) => (t ? t.replace(/ = /g, ' = ').replace(/(\d) (?=[^\d\s])/g, '$1 ') : t);
@@ -81,6 +80,12 @@ export function colonnaPrezzo(p) {
 
 const volte = (n) => (n.volte === 1 ? '1 volta' : `${n.volte} volte`);
 
+// le righe riusate tra un disegno e l'altro usano sempre il contesto e l'ora di adesso
+let ctxAttuale = null;
+const attuale = (ctx) => ctxAttuale || ctx;
+/** Il contesto dell'ultimo disegno (anche la scheda del riepilogo usa queste righe). */
+export function usaContesto(ctx) { ctxAttuale = ctx; }
+
 /** Una riga dell'elenco: foto, nome, dettagli, quando è in negozio, prezzo e (di solito) M ½ C. */
 export function rigaProdotto(ctx, r, ora, { conScelta = true } = {}) {
   const p = r.lidl, n = r.nostro;
@@ -88,7 +93,7 @@ export function rigaProdotto(ctx, r, ora, { conScelta = true } = {}) {
   let nota = null;
   if (p && n) nota = `Lo comprate · ${volte(n)}`;
   else if (r.simile) nota = `Simile a ${r.simile.nome}`;
-  const apri = h('button', { type: 'button', class: 'riga-apri', onClick: () => apriRiga(ctx, r, ora) },
+  const apri = h('button', { type: 'button', class: 'riga-apri', onClick: () => apriRiga(attuale(ctx), r, new Date()) },
     foto(p, 'lidl-foto'),
     h('span', { class: 'lidl-testo' },
       p?.marca ? h('span', { class: 'lidl-marca' }, p.marca) : null,
@@ -101,7 +106,7 @@ export function rigaProdotto(ctx, r, ora, { conScelta = true } = {}) {
     p ? colonnaPrezzo(p) : null,
     conScelta ? scelta({
       opzioni: opzioniChi(ctx, { brevi: true }), valore: r.chi, etichetta: `Di chi è ${nomeRiga(r)}`, piccola: true,
-      onCambia: (chi) => salvaChi(ctx, r, chi),
+      onCambia: (chi) => salvaChi(attuale(ctx), r, chi),
     }) : null);
 }
 
@@ -183,11 +188,41 @@ function modificaProdotto(ctx, r) {
   });
 }
 
+// ---------- righe riusate ----------
+
+// Con più di 600 righe, ridisegnarle tutte a ogni tocco su M ½ C sarebbe lento sul telefono:
+// una riga che non è cambiata (stessa firma) si riusa così com'è, con la sua foto già scaricata.
+const righeFatte = new Map(); // chiave -> { firma, el }
+
+function firmaRiga(ctx, r, ora) {
+  const p = r.lidl, n = r.nostro;
+  return JSON.stringify([
+    r.chi, r.nuovo, r.categoria, r.simile?.nome, r.legame,
+    p && [p.id, p.nome, p.marca, p.prezzo, p.lidlPlus, p.confezione, p.unitario, p.immagine, O.quando(p, ora), O.stato(p, ora)],
+    n && [n.chiave, n.nome, n.volte, n.cents],
+    ctx.nome('lui'), ctx.nome('lei'),
+  ]);
+}
+
+function rigaRiusata(ctx, r, ora) {
+  const firma = firmaRiga(ctx, r, ora);
+  const fatta = righeFatte.get(r.chiave);
+  if (fatta && fatta.firma === firma) {
+    // le foto non ancora scaricate passano al nuovo osservatore
+    if (osservatore) for (const img of fatta.el.querySelectorAll('img[data-src]:not([src])')) osservatore.observe(img);
+    return fatta.el;
+  }
+  const el = rigaProdotto(ctx, r, ora);
+  righeFatte.set(r.chiave, { firma, el });
+  return el;
+}
+
 // ---------- la pagina ----------
 
 export function vistaProdotti(ctx) {
   const { ui, dati } = ctx;
   const ora = new Date();
+  ctxAttuale = ctx;
   osservaFoto();
   const righe = righeDi(ctx, ora);
   if (!righe.length) return h('div', { class: 'vista' }, vuoto('Ancora nessun prodotto', 'I prodotti compaiono quando aggiungi uno scontrino.'));
@@ -248,29 +283,23 @@ export function vistaProdotti(ctx) {
     onClick: () => { ui.prodottiSconti = !ui.prodottiSconti; ctx.ridisegna(); },
   }, icona('etichetta'), h('span', {}, `In sconto ${conta.sconti}`)) : null;
 
-  // per sezione le prime righe (le vostre in offerta e gli sconti migliori); il resto con "Mostra tutti"
-  ui.prodottiAperte ??= [];
-  const tutteAperte = Boolean(ui.prodottiCategoria || ui.prodottiCerca.trim() || ui.prodottiFiltro === 'nessuno');
-  const sezione = (s) => {
-    const aperta = tutteAperte || ui.prodottiAperte.includes(s.categoria) || s.righe.length <= RIGHE_PER_SEZIONE + 2;
-    const mostrate = aperta ? s.righe : s.righe.slice(0, RIGHE_PER_SEZIONE);
-    return h('section', { class: 'sezione sezione-prodotti', dataset: { categoria: s.categoria } },
-      h('h2', { class: 'titolo-sezione con-totale' }, h('span', {}, s.categoria), h('span', {}, String(s.righe.length))),
-      h('ul', { class: 'lista scheda prodotti-tutti' }, mostrate.map((r) => rigaProdotto(ctx, r, ora))),
-      aperta ? null : h('div', { class: 'azioni fuori' }, bottone(`Mostra tutti i ${s.righe.length}`, () => {
-        ui.prodottiAperte.push(s.categoria);
-        ctx.ridisegna();
-      }, { tipo: 'testo', classe: 'mostra-tutti' })));
-  };
+  // tutte le righe, sezione per sezione; quelle non cambiate si riusano
+  const viste = new Set(righe.map((r) => r.chiave));
+  for (const chiave of righeFatte.keys()) if (!viste.has(chiave)) righeFatte.delete(chiave);
+  const sezione = (s) => h('section', { class: 'sezione sezione-prodotti', dataset: { categoria: s.categoria } },
+    h('h2', { class: 'titolo-sezione con-totale' }, h('span', {}, s.categoria), h('span', {}, String(s.righe.length))),
+    h('ul', { class: 'lista scheda prodotti-tutti' }, s.righe.map((r) => rigaRiusata(ctx, r, ora))));
 
   const nuovi = conta.nessuno && !['lui', 'lei', 'diviso'].includes(ui.prodottiFiltro);
   return h('div', { class: 'vista' },
     dati.lidl?.aggiornato
-      ? h('p', { class: 'nota fuori lidl-fonte' }, `Prezzi, sconti e foto dal sito lidl.it, aggiornati ${O.quandoAggiornato(dati.lidl.aggiornato, ora)}. M, ½ o C valgono anche per quello che non avete ancora comprato.`)
+      ? h('p', { class: 'nota fuori lidl-fonte' }, `Dal sito lidl.it, aggiornato ${O.quandoAggiornato(dati.lidl.aggiornato, ora)}: le offerte di questi giorni e una parte dell'assortimento fisso, non tutto il negozio. I vostri prodotti ci sono sempre. M, ½ o C valgono anche per quello che non avete ancora comprato.`)
       : null,
     h('div', { class: 'barra-cerca' }, icona('prodotti'), campo),
     h('div', { class: 'filtri' }, filtri),
     h('div', { class: `lidl-filtri${soloSconti ? '' : ' senza-sconti'}` }, sceltaCategoria, soloSconti),
     nuovi ? h('p', { class: 'nota fuori' }, `${conta.nessuno === 1 ? 'Un prodotto da assegnare' : `${conta.nessuno} prodotti da assegnare`}: tocca ${ctx.nome('lui').slice(0, 1)}, ½ o ${ctx.nome('lei').slice(0, 1)}. Vale per tutti gli scontrini.`) : null,
-    ...(sezioni.length ? sezioni.map(sezione) : [vuoto('Nessun prodotto', 'Prova un\'altra parola o togli un filtro.')]));
+    ...(sezioni.length ? sezioni.map(sezione) : [vuoto('Nessun prodotto', ui.prodottiCerca.trim() && dati.lidl
+      ? 'Non l\'avete mai comprato e adesso non è sul sito Lidl, che pubblica solo le offerte di questi giorni e una parte dell\'assortimento fisso.'
+      : 'Prova un\'altra parola o togli un filtro.')]));
 }
