@@ -1,10 +1,10 @@
 // Pagina principale: quanto si è speso, di chi è, chi deve a chi, e chi ha pagato le ultime spese.
 
-import { h, scelta, bottone, apriFoglio, messaggio, sezione, icona, pallino } from '../dom.js';
-import { calcola, daFare, saldoComplessivo, analizzaScontrino, chiPagamento, nomeMetodo, pagamentoDaVerificare, pagamentoInAttesa } from '../modello.js';
+import { h, bottone, apriFoglio, messaggio, sezione, icona, pallino } from '../dom.js';
+import { calcola, daFare, saldoComplessivo, analizzaScontrino, chiPagamento, scontriniPareggiati } from '../modello.js';
 import { barraParti, legenda } from '../grafici.js';
 import { formatEuro, formatGiorno, formatOra, leggiImporto, euro, idCasuale, cent } from '../util.js';
-import { selettorePeriodo, opzioniChi, nomePeriodo, vuoto, apriNotaPareggio, pareggioBreve } from './comuni.js';
+import { selettorePeriodo, nomePeriodo, vuoto, apriNotaPareggio, pareggioBreve, statoSpesa } from './comuni.js';
 
 const ULTIME = 5;
 
@@ -32,15 +32,7 @@ function schedaDaSistemare(ctx) {
   const df = daFare(ctx.dati);
   if (!df.quanti) return null;
   const voci = [];
-  // le carte non si chiedono: le verifica la banca. Restano solo i contanti, che la banca non vede.
-  for (const x of df.pagamenti) {
-    voci.push(h('div', { class: 'da-sistemare-voce' },
-      h('p', {}, h('strong', {}, `Chi ha pagato ${formatEuro(Math.round(x.pagamento.importo * 100))} in contanti?`), ` ${formatGiorno(x.scontrino.data)}.`),
-      scelta({
-        opzioni: opzioniChi(ctx, { diviso: false }), valore: null, etichetta: 'Chi ha pagato',
-        onCambia: (chi) => ctx.modifica('chiPagamento', { id: x.scontrino.id, indice: x.indice, chi }),
-      })));
-  }
+  // chi ha pagato non si chiede mai (lo dice finanze): restano solo i prodotti da assegnare
   if (df.prodotti.length) {
     const n = df.prodotti.length;
     voci.push(h('div', { class: 'da-sistemare-voce riga' },
@@ -91,14 +83,18 @@ function schedaPersone(ctx, c) {
 
 // ---------- chi deve a chi ----------
 
+// Dopo un pareggio i conti ripartono da zero: contano solo le spese venute dopo (e quello che allora è rimasto da dare).
 function schedaSaldo(ctx) {
   const s = saldoComplessivo(ctx.dati);
   const m = ctx.nome('lui'), l = ctx.nome('lei');
-  const righePagato = h('dl', { class: 'pagato' },
-    h('div', {}, h('dt', {}, `${m} ha pagato`), h('dd', {}, formatEuro(s.pagato.lui)), h('dt', {}, 'la sua parte'), h('dd', {}, formatEuro(s.parte.lui))),
-    h('div', {}, h('dt', {}, `${l} ha pagato`), h('dd', {}, formatEuro(s.pagato.lei)), h('dt', {}, 'la sua parte'), h('dd', {}, formatEuro(s.parte.lei))),
-    s.pagato.nessuno ? h('div', {}, h('dt', {}, 'Pagato da non so chi'), h('dd', {}, formatEuro(s.pagato.nessuno))) : null,
-    s.restituito ? h('div', {}, h('dt', {}, s.restituito > 0 ? `${l} ha già dato a ${m}` : `${m} ha già dato a ${l}`), h('dd', {}, formatEuro(Math.abs(s.restituito)))) : null);
+  const aperte = s.aperti.length;
+  const riportato = Math.abs(s.riportato) >= 1
+    ? h('div', {}, h('dt', {}, s.riportato > 0 ? `${l} doveva ancora a ${m}` : `${m} doveva ancora a ${l}`), h('dd', {}, formatEuro(Math.abs(s.riportato))))
+    : null;
+  const righePagato = aperte || riportato ? h('dl', { class: 'pagato' },
+    aperte ? h('div', {}, h('dt', {}, `${m} ha pagato`), h('dd', {}, formatEuro(s.pagato.lui)), h('dt', {}, 'la sua parte'), h('dd', {}, formatEuro(s.parte.lui))) : null,
+    aperte ? h('div', {}, h('dt', {}, `${l} ha pagato`), h('dd', {}, formatEuro(s.pagato.lei)), h('dt', {}, 'la sua parte'), h('dd', {}, formatEuro(s.parte.lei))) : null,
+    riportato) : null;
 
   let corpo;
   if (s.completo) {
@@ -113,31 +109,21 @@ function schedaSaldo(ctx) {
         bottone(`${ctx.nome(chiDeve)} ha restituito i soldi`, () => segnaRimborso(ctx, chiDeve, chiRiceve, Math.abs(x)), { tipo: 'secondario', icona: 'euro' }),
       ];
     }
-  } else if (s.scenari) {
-    const sc = s.scenari;
-    const frase = (v) => (Math.abs(v) < 1 ? 'siete pari' : v > 0 ? `${l} deve a ${m} ${formatEuro(v)}` : `${m} deve a ${l} ${formatEuro(-v)}`);
-    corpo = [
-      h('p', {}, `Dipende da chi ha pagato con la ${sc.metodo.nome} (${formatEuro(sc.metodo.cents)}):`),
-      h('ul', { class: 'scenari' },
-        h('li', {}, h('strong', {}, `Se è di ${l}: `), frase(sc.seDiLei)),
-        h('li', {}, h('strong', {}, `Se è di ${m}: `), frase(sc.seDiLui))),
-      h('p', { class: 'nota' }, 'Rispondi qui sopra, in "Da sistemare".'),
-    ];
   } else {
     corpo = [h('p', {}, 'Per fare i conti mancano ancora dei dati: guarda in "Da sistemare".')];
   }
-  const daVerificare = s.daVerificare?.length
-    ? h('p', { class: 'nota' }, `Contati di ${l} finché la banca non dice altro: ${s.daVerificare.map((x) => `${x.nome} (${formatEuro(x.cents)})`).join(', ')}.`)
-    : null;
+  const chiusura = s.ultimoPareggio?.chiude;
+  const quali = chiusura
+    ? `Con le spese dopo l'ultimo pareggio: ${aperte ? (aperte === 1 ? '1 spesa' : `${aperte} spese`) : 'ancora nessuna'}.`
+    : 'Su tutti gli scontrini, togliendo i pareggi.';
   return h('section', { class: 'scheda saldo' },
     h('h2', { class: 'titolo-scheda' }, 'Chi deve a chi'),
-    h('p', { class: 'nota' }, 'Su tutti gli scontrini, togliendo i soldi già restituiti.'),
-    ...corpo, righePagato, ultimoPareggio(ctx), daVerificare);
+    h('p', { class: 'nota' }, quali),
+    ...corpo, righePagato, ultimoPareggio(ctx, s.ultimoPareggio));
 }
 
 /** L'ultimo pareggio con la sua nota (si tocca per scriverla o cambiarla); tutti i pareggi sono in Impostazioni. */
-function ultimoPareggio(ctx) {
-  const r = [...(ctx.dati.rimborsi || [])].sort((a, b) => a.data.localeCompare(b.data)).at(-1);
+function ultimoPareggio(ctx, r) {
   if (!r) return null;
   return h('button', { type: 'button', class: 'riga-tocco pareggio', onClick: () => apriNotaPareggio(ctx, r) },
     h('div', { class: 'riga-principale' },
@@ -161,7 +147,15 @@ function segnaRimborso(ctx, da, a, cents) {
           const c = leggiImporto(importo.value);
           if (!c || c <= 0) { messaggio('Scrivi un importo, per esempio 114,46', 'errore'); return; }
           const testo = nota.value.trim();
-          ctx.modifica('rimborso', { rimborso: { id: idCasuale(), data: data.value || new Date().toISOString().slice(0, 10), da, a, importo: euro(c), ...(testo ? { nota: testo } : {}) } });
+          // il pareggio chiude le spese aperte adesso; quello che non si pareggia resta (resto, in euro: > 0 lei deve a lui)
+          const adesso = saldoComplessivo(ctx.dati);
+          const resto = Math.round(adesso.leiDeveALui - (da === 'lei' ? c : -c)) / 100;
+          ctx.modifica('rimborso', {
+            rimborso: {
+              id: idCasuale(), data: data.value || new Date().toISOString().slice(0, 10), da, a, importo: euro(c),
+              ...(testo ? { nota: testo } : {}), chiude: adesso.aperti, resto: Math.abs(resto) < 0.01 ? 0 : resto,
+            },
+          });
           chiudi();
           messaggio(`Segnato: ${ctx.nome(da)} ha dato ${formatEuro(c)} a ${ctx.nome(a)}`, 'ok');
         },
@@ -180,19 +174,20 @@ function segnaRimborso(ctx, da, a, cents) {
 // Sempre le più recenti, qualunque sia il periodo scelto in alto (come "Chi deve a chi", che vale su tutto).
 function schedaUltimeSpese(ctx) {
   const ordinati = [...ctx.dati.scontrini].sort((a, b) => b.data.localeCompare(a.data) || b.id.localeCompare(a.id));
+  const pareggiate = scontriniPareggiati(ctx.dati.rimborsi);
   return sezione('Ultime spese',
-    h('ul', { class: 'lista scheda ultime-spese' }, ordinati.slice(0, ULTIME).map((s) => rigaSpesa(ctx, s))),
+    h('ul', { class: 'lista scheda ultime-spese' }, ordinati.slice(0, ULTIME).map((s) => rigaSpesa(ctx, s, pareggiate))),
     ordinati.length > ULTIME
       ? h('div', { class: 'azioni fuori' }, h('a', { href: '#/scontrini', class: 'bottone secondario' }, `Tutti gli scontrini (${ordinati.length})`))
       : null);
 }
 
-function rigaSpesa(ctx, s) {
-  const { regole, metodi, verifiche } = ctx.dati;
+function rigaSpesa(ctx, s, pareggiate) {
+  const { regole, metodi } = ctx.dati;
   const a = analizzaScontrino(s, regole, metodi);
-  const paganti = pagantiDi(s, metodi, verifiche);
+  const paganti = pagantiDi(s, metodi);
   const unoSolo = paganti.length === 1;
-  const problemi = a.nessuno > 0 || a.pagato.nessuno > 0;
+  const stato = statoSpesa(s, pareggiate);
   return h('li', {},
     h('a', { href: `#/scontrino/${encodeURIComponent(s.id)}`, class: 'riga-scontrino riga-spesa' },
       h('div', { class: 'riga-testa' },
@@ -200,40 +195,21 @@ function rigaSpesa(ctx, s) {
         h('span', { class: 'ora' }, formatOra(s.data)),
         h('span', { class: 'importo' }, formatEuro(a.totale))),
       h('div', { class: 'paganti' }, paganti.map((x) => h('p', { class: 'pagante' },
-        h('span', { class: `chip chi-${x.chi}` }, pallino(x.chi), x.chi === 'nessuno' ? 'Chi ha pagato?' : ctx.nome(x.chi)),
-        h('span', { class: 'nota' }, [
-          unoSolo && x.chi !== 'nessuno' ? 'ha pagato' : formatEuro(x.cents),
-          x.metodi.join(' + '),
-          x.daVerificare ? 'carta da verificare con la banca' : null,
-        ].filter(Boolean).join(' · '))))),
+        h('span', { class: `chip chi-${x.chi}` }, pallino(x.chi), ctx.nome(x.chi)),
+        h('span', { class: 'nota' }, unoSolo ? 'ha pagato' : formatEuro(x.cents))))),
       h('div', { class: 'riga-piede' },
-        h('span', {}, `Parte di ${ctx.nome('lui')} ${formatEuro(a.parte.lui)} · di ${ctx.nome('lei')} ${formatEuro(a.parte.lei)}`),
-        problemi ? h('span', { class: 'segnale' }, icona('avviso'), 'da sistemare') : null)));
+        // una spesa invalidata non si divide: niente parti
+        s.invalidato ? null : h('span', {}, `Parte di ${ctx.nome('lui')} ${formatEuro(a.parte.lui)} · di ${ctx.nome('lei')} ${formatEuro(a.parte.lei)}`),
+        stato ? h('span', { class: 'stato-spesa' }, stato) : null,
+        a.nessuno > 0 ? h('span', { class: 'segnale' }, icona('avviso'), 'da sistemare') : null)));
 }
 
-/** Chi ha pagato uno scontrino: una voce per persona, con quanto e con che cosa (in breve). */
-function pagantiDi(s, metodi, verifiche) {
+/** Chi ha pagato uno scontrino: una voce per persona, con quanto. */
+function pagantiDi(s, metodi) {
   const perChi = new Map();
   for (const p of s.pagamenti) {
-    const chi = chiPagamento(p, metodi) || 'nessuno';
-    if (!perChi.has(chi)) perChi.set(chi, { chi, cents: 0, metodi: [], daVerificare: false });
-    const x = perChi.get(chi);
-    x.cents += cent(p.importo);
-    // la banca non l'ha ancora confermato: chi ha pagato potrebbe cambiare
-    const nome = `${metodoBreve(p.metodo, metodi)}${pagamentoInAttesa(s, p, verifiche) ? ' (da confermare)' : ''}`;
-    if (!x.metodi.includes(nome)) x.metodi.push(nome);
-    if (pagamentoDaVerificare(p, metodi)) x.daVerificare = true;
+    const chi = chiPagamento(p, metodi);
+    perChi.set(chi, (perChi.get(chi) || 0) + cent(p.importo));
   }
-  return [...perChi.values()].sort((a, b) => b.cents - a.cents);
-}
-
-/** "Buoni pasto", "Bancomat", "Mastercard •••• 1234": abbastanza per riconoscere la carta, senza allungare la riga. */
-function metodoBreve(chiave, metodi) {
-  const standard = nomeMetodo(chiave, {});
-  const salvato = metodi[chiave]?.nome;
-  if (salvato && salvato !== standard) return salvato; // un nome scelto da voi resta com'è
-  const tipo = chiave.split(':')[0];
-  if (tipo === 'edenred' || tipo === 'buoni_pasto') return 'Buoni pasto';
-  if (tipo === 'pagobancomat') return 'Bancomat';
-  return standard;
+  return [...perChi.entries()].map(([chi, cents]) => ({ chi, cents })).sort((a, b) => b.cents - a.cents);
 }

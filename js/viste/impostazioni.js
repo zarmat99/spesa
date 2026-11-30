@@ -1,7 +1,7 @@
-// Impostazioni: nomi, carte, pareggi (con le note); password e chiave e "questo browser" come nell'app Casa; copia dei dati.
+// Impostazioni: nomi, pareggi (con le note); password e chiave e "questo browser" come nell'app Casa; copia dei dati.
+// Le carte non ci sono: chi ha pagato lo dice finanze (vedi chiPagamento in modello.js).
 
 import { h, icona, bottone, conferma, messaggio, sezione, scelta, pallino } from '../dom.js';
-import { nomeMetodo } from '../modello.js';
 import { formatEuro, formatGiorno, cent } from '../util.js';
 import { salvaChi, salvaConfig, cancellaTutto, testoFile } from '../archivio.js';
 import { opzioniChi, apriNotaPareggio } from './comuni.js';
@@ -33,16 +33,6 @@ export function vistaImpostazioni(ctx) {
       onCambia: (chi) => { salvaChi(chi); config.chi = chi; archivio.chiScrive = ctx.nome(chi); ctx.ridisegna(); },
     })));
 
-  const metodi = Object.entries(dati.metodi);
-  const carte = sezione('Carte e buoni pasto', metodi.length
-    ? h('ul', { class: 'lista scheda' }, metodi.map(([chiave, m]) => h('li', { class: 'riga-impostazione' },
-      h('div', { class: 'riga-principale' }, h('span', {}, nomeMetodo(chiave, dati.metodi)), m.nota ? h('span', { class: 'nota' }, m.nota) : null),
-      scelta({
-        opzioni: opzioniChi(ctx, { diviso: false, brevi: true }), valore: m.chi || null, etichetta: `Di chi è ${nomeMetodo(chiave, dati.metodi)}`, piccola: true,
-        onCambia: (chi) => ctx.modifica('padroneMetodo', { metodo: chiave, chi, nome: m.nome }),
-      }))))
-    : h('p', { class: 'nota fuori' }, 'Le carte compaiono quando aggiungi uno scontrino.'));
-
   const rimborsi = dati.rimborsi.length
     ? sezione('Pareggi', h('ul', { class: 'lista scheda pareggi' }, [...dati.rimborsi].reverse().map((r) => h('li', { class: 'riga-impostazione riga-pareggio' },
       h('div', { class: 'riga-principale' },
@@ -58,7 +48,7 @@ export function vistaImpostazioni(ctx) {
         h('button', {
           type: 'button', class: 'bottone-icona', 'aria-label': 'Togli questo pareggio',
           onClick: async () => {
-            if (await conferma({ titolo: 'Togliere il pareggio?', testo: `${ctx.nome(r.da)} → ${ctx.nome(r.a)}, ${formatEuro(cent(r.importo))}.`, si: 'Togli', pericolo: true })) {
+            if (await conferma({ titolo: 'Togliere il pareggio?', testo: `${ctx.nome(r.da)} → ${ctx.nome(r.a)}, ${formatEuro(cent(r.importo))}.${r.chiude?.length ? ' Le spese che aveva pareggiato tornano nei conti.' : ''}`, si: 'Togli', pericolo: true })) {
               ctx.modifica('togliRimborso', { id: r.id });
             }
           },
@@ -115,5 +105,5 @@ export function vistaImpostazioni(ctx) {
     h('p', {}, `Spesa ${VERSIONE}. I dati stanno nel vostro repository privato su GitHub; le immagini degli scontrini si leggono sul telefono e non vengono caricate.`),
     h('p', {}, 'Lettura del testo con Tesseract.js (licenza Apache 2.0).')));
 
-  return h('div', { class: 'vista' }, nomi, telefono, carte, rimborsi, accesso, browser, sincronia, copiaDati, info);
+  return h('div', { class: 'vista' }, nomi, telefono, rimborsi, accesso, browser, sincronia, copiaDati, info);
 }

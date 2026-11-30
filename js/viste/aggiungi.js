@@ -3,15 +3,13 @@
 
 import { h, icona, bottone, apriFoglio, conferma, messaggio, sezione, scelta, pallino } from '../dom.js';
 import { leggiScontrino, unisciRighe } from '../lettura.js';
-import { allineaNomi, indovinaCategoria, nomeLeggibile, nomeMetodo, eCarta } from '../modello.js';
+import { allineaNomi, indovinaCategoria, nomeLeggibile, chiPagamento } from '../modello.js';
 import { formatEuro, formatGiorno, cent, euro, leggiImporto, formatNumero } from '../util.js';
 import { leggibile, opzioniChi } from './comuni.js';
 import { chiDaLidl } from '../offerte.js';
 
 /** Per un prodotto mai visto: la scelta M, ½ o C fatta prima sul prodotto Lidl corrispondente, se c'è. */
 const sceltaDaLidl = (ctx, a) => (ctx.dati.regole[a.nome] ? null : chiDaLidl(leggibile(ctx, a.nome), ctx.dati.regoleLidl));
-
-const SENZA_PADRONE = ['contanti', 'carta', 'buoni_pasto'];
 
 export function vistaAggiungi(ctx) {
   const b = ctx.app.bozza;
@@ -113,7 +111,7 @@ function preparaBozza(ctx, righe, fonte) {
   const documenti = new Set(righe.map((r) => (String(r).match(/DOCUMENTO\s*N\D{0,3}(\d{4})\s*-\s*(\d{4})/i) || []).slice(1, 3).join('-')).filter((x) => x.length === 9));
   ctx.app.bozza = {
     fase: 'revisione', fonte, ...esito, cambi, righe, documentiDiversi: documenti.size > 1,
-    scelte: { righe: {}, pagamenti: {} },
+    scelte: { righe: {} },
   };
   ricontrolla(ctx.app.bozza);
   ctx.ridisegna();
@@ -188,7 +186,8 @@ function faseRevisione(ctx) {
     h('ul', { class: 'lista scheda articoli revisione' }, s.articoli.map((a, i) => rigaArticolo(ctx, b, a, i))),
     h('div', { class: 'azioni fuori' }, bottone('Aggiungi una riga', () => modificaArticolo(ctx, b, null), { tipo: 'testo', icona: 'piu' })));
 
-  const pagamenti = sezione('Pagato con', s.pagamenti.length
+  // chi ha pagato lo dice finanze: qui solo gli importi da controllare e la persona a cui contano
+  const pagamenti = sezione('Pagamenti', s.pagamenti.length
     ? h('ul', { class: 'lista scheda' }, s.pagamenti.map((p, i) => rigaPagamento(ctx, b, p, i)))
     : h('p', { class: 'nota fuori' }, 'Non ho trovato i pagamenti.'));
 
@@ -239,24 +238,15 @@ function rigaArticolo(ctx, b, a, i) {
 }
 
 function rigaPagamento(ctx, b, p, i) {
-  const { metodi } = ctx.dati;
-  const nome = nomeMetodo(p.metodo, metodi);
-  const padrone = metodi[p.metodo]?.chi || null;
-  // una carta mai vista conta di lei finché la banca non dice altro: nessuna domanda
-  const scelto = b.scelte.pagamenti[i] || padrone || (eCarta(p.metodo) ? 'lei' : null);
-  const nota = padrone ? `di solito di ${ctx.nome(padrone)}`
-    : eCarta(p.metodo) ? `carta nuova: conta di ${ctx.nome('lei')} finché la banca non dice altro`
-      : 'chi ha pagato?';
-  return h('li', { class: scelto ? '' : 'nuovo' },
+  const chi = chiPagamento(p, ctx.dati.metodi);
+  const quanti = b.scontrino.pagamenti.length;
+  return h('li', {},
     h('button', { type: 'button', class: 'riga-tocco', onClick: () => modificaPagamento(ctx, b, i) },
       h('div', { class: 'riga-principale' },
-        h('span', {}, nome),
-        h('span', { class: 'nota' }, nota)),
-      h('span', { class: 'importo' }, formatEuro(cent(p.importo)))),
-    scelta({
-      opzioni: opzioniChi(ctx, { diviso: false, brevi: true }), valore: scelto, etichetta: `Chi ha pagato con ${nome}`, piccola: true,
-      onCambia: (chi) => { b.scelte.pagamenti[i] = chi; ctx.ridisegna(); },
-    }));
+        h('span', {}, quanti > 1 ? `Pagamento ${i + 1}` : 'Pagamento'),
+        h('span', { class: 'nota' }, 'tocca per correggere l\'importo')),
+      h('span', { class: 'importo' }, formatEuro(cent(p.importo))),
+      h('span', { class: `chip chi-${chi}` }, pallino(chi), ctx.nome(chi))));
 }
 
 /** Modifica (o aggiunge, se i è null) una riga dello scontrino. */
@@ -307,7 +297,7 @@ function modificaArticolo(ctx, b, i) {
 function modificaPagamento(ctx, b, i) {
   const p = b.scontrino.pagamenti[i];
   apriFoglio({
-    titolo: nomeMetodo(p.metodo, ctx.dati.metodi),
+    titolo: b.scontrino.pagamenti.length > 1 ? `Pagamento ${i + 1}` : 'Pagamento',
     contenuto: (chiudi) => {
       const importo = h('input', { id: 'pagamento-importo', type: 'text', inputmode: 'decimal', value: formatNumero(cent(p.importo)) });
       return h('form', {
@@ -352,15 +342,7 @@ async function salva(ctx) {
     const scelto = b.scelte.righe[a.riga] || (regola ? null : sceltaDaLidl(ctx, a));
     if (!regola) { if (scelto) regoleNuove.set(a.nome, scelto); } else if (scelto && scelto !== regola) a.chi = scelto;
   }
-  const metodiNuovi = new Map();
-  s.pagamenti.forEach((p, i) => {
-    const scelto = b.scelte.pagamenti[i];
-    if (!scelto) return;
-    const padrone = dati.metodi[p.metodo]?.chi;
-    if (!SENZA_PADRONE.includes(p.metodo) && !padrone) metodiNuovi.set(p.metodo, scelto);
-    else if (scelto !== padrone) p.chi = scelto;
-  });
-
+  // chi ha pagato non si sceglie qui: lo dice finanze (vedi chiPagamento)
   await ctx.modifica('aggiungiScontrino', { scontrino: s });
   for (const [nome, chi] of regoleNuove) await ctx.modifica('regola', { nome, chi });
   const giaNelCatalogo = new Set(Object.keys(dati.catalogo));
@@ -369,7 +351,6 @@ async function salva(ctx) {
     giaNelCatalogo.add(a.nome);
     await ctx.modifica('prodotto', { nome: a.nome, info: { nome: nomeLeggibile(a.nome), categoria: indovinaCategoria(a.nome, dati.catalogo) } });
   }
-  for (const [metodo, chi] of metodiNuovi) await ctx.modifica('padroneMetodo', { metodo, chi, nome: nomeMetodo(metodo, dati.metodi) });
 
   ctx.app.bozza = null;
   messaggio('Scontrino aggiunto', 'ok');

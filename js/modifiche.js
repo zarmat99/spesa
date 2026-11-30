@@ -77,7 +77,11 @@ const OPERAZIONI = {
     const nuovo = { ...vecchio, nome: vecchio.nome || nome || metodo, chi: chi || null };
     return { ...d, metodi: { ...d.metodi, [metodo]: nuovo } };
   },
-  /** Pareggio: soldi dati dall'uno all'altra (o conti pareggiati in altro modo): { id, data, da, a, importo (euro), nota? }. */
+  /**
+   * Pareggio: soldi dati dall'uno all'altra (o conti pareggiati in altro modo).
+   * { id, data, da, a, importo (euro), nota?, chiude: [id delle spese aperte quando lo si segna], resto (euro: > 0 lei
+   * deve ancora a lui, < 0 il contrario) }. Le spese chiuse non contano più nel saldo (vedi saldoComplessivo).
+   */
   rimborso(d, { rimborso }) {
     const rimborsi = d.rimborsi || [];
     if (rimborsi.some((x) => x.id === rimborso.id)) return d;

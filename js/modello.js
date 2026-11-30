@@ -39,33 +39,14 @@ export function chiRiga(riga, regole) {
   return riga.chi || regole[riga.nome] || null;
 }
 
-/** Carte, bancomat e buoni pasto: si verificano con la banca. I contanti no. */
-export function eCarta(metodo) {
-  return metodo !== 'contanti';
-}
-
 /**
- * Chi ha pagato: la correzione sul pagamento, se c'è, altrimenti il padrone del metodo.
- * Una carta mai vista conta come di lei: il pagamento è di lui solo se risulta nei suoi conti
- * (lo verifica la sessione finanze, non si chiede a nessuno).
+ * Chi ha pagato. Conta solo il progetto finanze: il pagamento è di lui se risulta nei suoi conti, altrimenti di lei.
+ * Nei dati: quello che dice finanze sul singolo pagamento (p.chi) o, per i conti che finanze vede, il padrone
+ * registrato (metodi). Tutto il resto, contanti compresi, è di lei: non si chiede niente a nessuno.
+ * Sul sito le carte non si vedono: si vede solo chi ha pagato.
  */
 export function chiPagamento(p, metodi) {
-  return p.chi || metodi[p.metodo]?.chi || (eCarta(p.metodo) ? 'lei' : null);
-}
-
-/** Pagamento attribuito a lei solo per regola, in attesa di verifica con la banca. */
-export function pagamentoDaVerificare(p, metodi) {
-  return !p.chi && !metodi[p.metodo]?.chi && eCarta(p.metodo);
-}
-
-/**
- * Pagamento che la banca non ha ancora confermato: chi ha pagato può ancora cambiare.
- * verifiche = pagamenti.json → verifiche_banca: [{ scontrino: data dello scontrino, metodo, importo, esito, stato? }]
- */
-export function pagamentoInAttesa(s, p, verifiche = []) {
-  return verifiche.some((v) => v.scontrino === s.data && v.metodo === p.metodo
-    && (v.importo == null || Math.abs(Number(v.importo) - Number(p.importo)) < 0.005)
-    && (v.stato === 'in_attesa' || /^in attesa\b/i.test(v.esito || '')));
+  return p.chi || metodi[p.metodo]?.chi || 'lei';
 }
 
 /** Divisione di un solo scontrino. */
@@ -139,8 +120,6 @@ export function calcola(dati, filtro = {}) {
   const perCategoria = new Map();
   const prodotti = new Map();
   const perScontrino = new Map();
-  const senzaPadrone = new Map(); // metodo -> centesimi senza padrone (solo contanti)
-  const daVerificare = new Map(); // metodo -> centesimi contati di lei per regola
 
   for (const s of lista) {
     const a = analizzaScontrino(s, regole, metodi);
@@ -186,37 +165,19 @@ export function calcola(dati, filtro = {}) {
       pr.unita = riga.unita;
       if (s.data > pr.ultima) pr.ultima = s.data;
     }
-
-    for (const p of s.pagamenti) {
-      if (pagamentoDaVerificare(p, metodi)) daVerificare.set(p.metodo, (daVerificare.get(p.metodo) || 0) + cent(p.importo));
-      if (chiPagamento(p, metodi)) continue;
-      senzaPadrone.set(p.metodo, (senzaPadrone.get(p.metodo) || 0) + cent(p.importo));
-    }
   }
 
   const credito = {
     lui: tot.pagato.lui - tot.parte.lui,
     lei: tot.pagato.lei - tot.parte.lei,
   };
-  const ignoti = [...senzaPadrone.entries()].map(([metodo, cents]) => ({ metodo, nome: nomeMetodo(metodo, metodi), cents }));
   const saldo = {
     pagato: tot.pagato, parte: tot.parte, credito,
     // > 0: Lei deve a Lui; < 0: Lui deve a Lei
     leiDeveALui: credito.lui,
-    completo: tot.nessuno === 0 && tot.pagato.nessuno === 0,
+    completo: tot.nessuno === 0,
     prodottiSenzaRegola: tot.nessuno,
-    pagamentiSenzaPadrone: ignoti,
-    // carte mai viste, contate di lei finché la banca non dice altro
-    daVerificare: [...daVerificare.entries()].map(([metodo, cents]) => ({ metodo, nome: nomeMetodo(metodo, metodi), cents })),
-    scenari: null,
   };
-  if (tot.nessuno === 0 && ignoti.length === 1) {
-    saldo.scenari = {
-      metodo: ignoti[0],
-      seDiLei: credito.lui,
-      seDiLui: credito.lui + ignoti[0].cents,
-    };
-  }
 
   return {
     filtro, scontrini: lista, spese: lista.length, tot, saldo, perScontrino,
@@ -226,23 +187,47 @@ export function calcola(dati, filtro = {}) {
   };
 }
 
+// ---------- pareggi e saldo ----------
+
+const versoPareggio = (r) => (r.da === 'lei' && r.a === 'lui' ? 1 : r.da === 'lui' && r.a === 'lei' ? -1 : 0);
+
+/** I pareggi in ordine: per data e, nello stesso giorno, nell'ordine in cui sono stati segnati. */
+export function pareggiInOrdine(rimborsi = []) {
+  return rimborsi.map((r, i) => [r, i]).sort((a, b) => a[0].data.localeCompare(b[0].data) || a[1] - b[1]).map(([r]) => r);
+}
+
+/** Le spese chiuse da un pareggio: Map(id dello scontrino -> pareggio). */
+export function scontriniPareggiati(rimborsi = []) {
+  const m = new Map();
+  for (const r of pareggiInOrdine(rimborsi)) for (const id of r.chiude || []) m.set(id, r);
+  return m;
+}
+
 /**
- * Saldo di sempre: tutti gli scontrini, meno i soldi già restituiti (rimborsi).
- * leiDeveALui > 0: lei deve a Lui; < 0: Lui deve a lei.
+ * Saldo di adesso. Un pareggio chiude i conti: le spese aperte quando lo si segna (chiude: [id]) non contano più,
+ * e resta solo quello che allora non è stato pareggiato (resto, in euro: > 0 lei deve a lui, < 0 il contrario).
+ * Così un pareggio vale "in ogni caso": se dopo cambia di chi è un prodotto o chi ha pagato una spesa già pareggiata,
+ * il saldo non si muove. Le spese invalidate (invalidato: giorno) non contano mai.
+ * I pareggi segnati prima delle chiusure (senza "chiude") tolgono solo il loro importo.
+ * leiDeveALui > 0: lei deve a lui; < 0: lui deve a lei (centesimi).
  */
 export function saldoComplessivo(dati) {
-  const s = calcola(dati, {}).saldo;
-  let restituito = 0; // dato da lei a Lui, al netto
-  for (const r of dati.rimborsi || []) {
-    const x = cent(r.importo);
-    if (r.da === 'lei' && r.a === 'lui') restituito += x;
-    else if (r.da === 'lui' && r.a === 'lei') restituito -= x;
+  let riportato = 0;
+  let ultimoPareggio = null;
+  for (const r of pareggiInOrdine(dati.rimborsi || [])) {
+    if (Array.isArray(r.chiude)) riportato = Math.round(Number(r.resto || 0) * 100);
+    else riportato -= versoPareggio(r) * cent(r.importo);
+    ultimoPareggio = r;
   }
+  const chiuse = scontriniPareggiati(dati.rimborsi || []);
+  const aperti = dati.scontrini.filter((s) => !s.invalidato && !chiuse.has(s.id));
+  const s = calcola({ ...dati, scontrini: aperti }, {}).saldo;
   return {
     ...s,
-    restituito,
-    leiDeveALui: s.leiDeveALui - restituito,
-    scenari: s.scenari && { ...s.scenari, seDiLei: s.scenari.seDiLei - restituito, seDiLui: s.scenari.seDiLui - restituito },
+    riportato,
+    leiDeveALui: s.leiDeveALui + riportato,
+    aperti: aperti.map((x) => x.id),
+    ultimoPareggio,
   };
 }
 
@@ -275,11 +260,10 @@ export function spesaTipica(conti, chi) {
 
 // ---------- cose da sistemare ----------
 
-/** Prodotti senza padrone e pagamenti senza padrone, su tutti gli scontrini. */
+/** Prodotti senza padrone, su tutti gli scontrini. Chi ha pagato non si chiede mai: lo dice finanze. */
 export function daFare(dati) {
-  const { regole, metodi } = dati;
+  const { regole } = dati;
   const prodotti = new Map();
-  const pagamentiIgnoti = [];
   for (const s of dati.scontrini) {
     for (const a of s.articoli) {
       if (chiRiga(a, regole)) continue;
@@ -289,17 +273,10 @@ export function daFare(dati) {
       p.cents += cent(a.netto);
       if (s.data > p.ultima) p.ultima = s.data;
     }
-    s.pagamenti.forEach((p, indice) => {
-      // le carte non si chiedono mai (le verifica la banca): restano solo i contanti
-      if (chiPagamento(p, metodi)) return;
-      pagamentiIgnoti.push({ scontrino: s, indice, pagamento: p });
-    });
   }
   return {
     prodotti: [...prodotti.values()].sort((a, b) => b.ultima.localeCompare(a.ultima) || a.nome.localeCompare(b.nome)),
-    metodi: [],
-    pagamenti: pagamentiIgnoti,
-    get quanti() { return this.prodotti.length + this.metodi.length + this.pagamenti.length; },
+    get quanti() { return this.prodotti.length; },
   };
 }
 

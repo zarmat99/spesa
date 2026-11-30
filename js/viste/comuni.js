@@ -4,6 +4,19 @@ import { h, scelta, pallino, apriFoglio, messaggio } from '../dom.js';
 import { nomeLeggibile, mesiPresenti, indovinaCategoria } from '../modello.js';
 import { formatMese, formatMeseBreve, formatEuro, formatGiorno, cent } from '../util.js';
 
+const GIORNO_MESE = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short' });
+const giornoMese = (d) => GIORNO_MESE.format(new Date(`${String(d).slice(0, 10)}T12:00`));
+
+/**
+ * La spesa nei conti tra voi: invalidata (non conta mai) o chiusa da un pareggio; altrimenti niente.
+ * pareggiate = scontriniPareggiati(dati.rimborsi).
+ */
+export function statoSpesa(s, pareggiate) {
+  if (s.invalidato) return `Invalidata il ${giornoMese(s.invalidato)}: non conta in «Chi deve a chi»`;
+  const r = pareggiate.get(s.id);
+  return r ? `Pareggiata il ${giornoMese(r.data)}` : null;
+}
+
 /** Un pareggio in una riga: "<chi ha dato> → <chi ha ricevuto>, lun 30 nov", con i vostri nomi. */
 export function pareggioBreve(ctx, r) {
   return `${ctx.nome(r.da)} → ${ctx.nome(r.a)}, ${formatGiorno(`${r.data}T00:00`).toLowerCase()}`;

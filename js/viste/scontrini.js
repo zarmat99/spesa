@@ -1,10 +1,11 @@
 // Elenco degli scontrini e dettaglio di uno scontrino, con chi ha preso cosa e chi ha pagato.
+// Chi ha pagato lo dice finanze (vedi chiPagamento): qui si vede solo la persona, mai la carta.
 
 import { h, icona, bottone, apriFoglio, conferma, messaggio, sezione, scelta, pallino } from '../dom.js';
-import { analizzaScontrino, chiRiga, chiPagamento, nomeMetodo, pagamentoDaVerificare, pagamentoInAttesa } from '../modello.js';
+import { analizzaScontrino, chiRiga, chiPagamento, scontriniPareggiati } from '../modello.js';
 import { barraParti, legenda } from '../grafici.js';
 import { formatEuro, formatGiorno, formatOra, formatMese, formatQuantita, cent, dataDa } from '../util.js';
-import { leggibile, opzioniChi, vuoto } from './comuni.js';
+import { leggibile, opzioniChi, vuoto, statoSpesa } from './comuni.js';
 
 export function vistaScontrini(ctx) {
   const { dati } = ctx;
@@ -18,18 +19,20 @@ export function vistaScontrini(ctx) {
     if (!perMese.has(m)) perMese.set(m, []);
     perMese.get(m).push(s);
   }
+  const pareggiate = scontriniPareggiati(dati.rimborsi);
   return h('div', { class: 'vista' }, [...perMese.entries()].map(([mese, lista]) => {
     const totale = lista.reduce((t, s) => t + cent(s.totale), 0);
     return h('section', { class: 'sezione' },
       h('h2', { class: 'titolo-sezione con-totale' }, h('span', {}, formatMese(mese)), h('span', {}, formatEuro(totale))),
-      h('ul', { class: 'lista scheda scontrini' }, lista.map((s) => rigaScontrino(ctx, s))));
+      h('ul', { class: 'lista scheda scontrini' }, lista.map((s) => rigaScontrino(ctx, s, pareggiate))));
   }));
 }
 
-function rigaScontrino(ctx, s) {
+function rigaScontrino(ctx, s, pareggiate) {
   const { regole, metodi } = ctx.dati;
   const a = analizzaScontrino(s, regole, metodi);
-  const problemi = a.nessuno > 0 || a.pagato.nessuno > 0;
+  const problemi = a.nessuno > 0;
+  const stato = statoSpesa(s, pareggiate);
   return h('li', {},
     h('a', { href: `#/scontrino/${encodeURIComponent(s.id)}`, class: 'riga-scontrino' },
       h('div', { class: 'riga-testa' },
@@ -45,6 +48,7 @@ function rigaScontrino(ctx, s) {
       h('div', { class: 'riga-piede' },
         h('span', {}, `${ctx.nome('lui')} ${formatEuro(a.parte.lui)}`),
         h('span', {}, `${ctx.nome('lei')} ${formatEuro(a.parte.lei)}`),
+        stato ? h('span', { class: 'stato-spesa' }, stato) : null,
         problemi ? h('span', { class: 'segnale' }, icona('avviso'), 'da sistemare') : null)));
 }
 
@@ -60,11 +64,13 @@ export function vistaScontrino(ctx, id) {
   const d = dataDa(s.data);
   const quando = d.toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 
+  const stato = statoSpesa(s, scontriniPareggiati(dati.rimborsi));
   const intestazione = h('section', { class: 'scheda' },
     h('a', { href: '#/scontrini', class: 'indietro' }, icona('indietro'), 'Scontrini'),
     h('p', { class: 'etichetta' }, `${quando.charAt(0).toUpperCase()}${quando.slice(1)}, ${formatOra(s.data)}`),
     h('p', { class: 'cifra-eroe' }, formatEuro(a.totale)),
     h('p', { class: 'sotto' }, [s.indirizzo || (s.negozio ? `Lidl, negozio ${s.negozio}` : 'Lidl'), s.documento ? `documento ${s.documento}` : null].filter(Boolean).join(' · ')),
+    stato ? h('p', { class: 'nota stato-spesa' }, `${stato}.`) : null,
     barraParti([
       { chi: 'lui', cents: a.proprio.lui, nome: ctx.nome('lui') },
       { chi: 'diviso', cents: a.diviso, nome: 'Diviso' },
@@ -78,21 +84,15 @@ export function vistaScontrino(ctx, id) {
       ...(a.nessuno ? [{ chi: 'nessuno', nome: 'Da assegnare', valore: formatEuro(a.nessuno) }] : []),
     ]));
 
-  const pagamenti = sezione('Pagato con', h('ul', { class: 'lista scheda' }, s.pagamenti.map((p, i) => {
+  // chi ha pagato: solo la persona e quanto (lo dice finanze: niente carte, niente domande)
+  const perChi = new Map();
+  for (const p of s.pagamenti) {
     const chi = chiPagamento(p, dati.metodi);
-    const nome = nomeMetodo(p.metodo, dati.metodi);
-    return h('li', {}, h('button', { type: 'button', class: 'riga-tocco', onClick: () => cambiaPagamento(ctx, s, p, i) },
-      h('div', { class: 'riga-principale' },
-        h('span', {}, nome),
-        h('span', { class: 'nota' }, [
-          p.ora_pos ? `ore ${p.ora_pos}` : null,
-          p.chi ? 'scelto per questo pagamento' : null,
-          pagamentoDaVerificare(p, dati.metodi) ? 'carta nuova: da verificare con la banca' : null,
-          pagamentoInAttesa(s, p, dati.verifiche) ? 'da confermare con la banca' : null,
-        ].filter(Boolean).join(' · '))),
-      h('span', { class: 'importo' }, formatEuro(cent(p.importo))),
-      h('span', { class: `chip chi-${chi || 'nessuno'}` }, pallino(chi), chi ? ctx.nome(chi) : 'Chi?')));
-  })));
+    perChi.set(chi, (perChi.get(chi) || 0) + cent(p.importo));
+  }
+  const pagamenti = sezione('Chi ha pagato', h('ul', { class: 'lista scheda pagato-da' }, [...perChi.entries()].sort((x, y) => y[1] - x[1]).map(([chi, cents]) => h('li', {},
+    h('span', { class: `chip chi-${chi}` }, pallino(chi), ctx.nome(chi)),
+    h('span', { class: 'importo' }, formatEuro(cents))))));
 
   const articoli = sezione(`Articoli (${s.articoli.length})`, h('ul', { class: 'lista scheda articoli' }, a.righe.map(({ riga, chi, cents }) => {
     const sconto = riga.sconti.reduce((t, x) => t + cent(x.importo), 0);
@@ -155,32 +155,3 @@ function cambiaRiga(ctx, s, riga) {
   });
 }
 
-function cambiaPagamento(ctx, s, p, indice) {
-  const { metodi } = ctx.dati;
-  const nome = nomeMetodo(p.metodo, metodi);
-  const padrone = metodi[p.metodo]?.chi || null;
-  const perMetodo = !['contanti', 'carta', 'buoni_pasto'].includes(p.metodo);
-  apriFoglio({
-    titolo: `Chi ha pagato ${formatEuro(cent(p.importo))}?`,
-    contenuto: (chiudi) => h('div', { class: 'scelte-foglio' },
-      h('p', { class: 'nota' }, nome),
-      perMetodo ? h('h3', {}, `Di chi è ${nome.startsWith('Buoni') ? 'questa carta buoni pasto' : 'questa carta'}`) : null,
-      perMetodo ? scelta({
-        opzioni: opzioniChi(ctx, { diviso: false }), valore: p.chi ? null : padrone, etichetta: 'Di chi è la carta',
-        onCambia: (chi) => {
-          ctx.modifica('padroneMetodo', { metodo: p.metodo, chi, nome });
-          if (p.chi) ctx.modifica('chiPagamento', { id: s.id, indice, chi: null });
-          chiudi();
-          messaggio(`${nome}: di ${ctx.nome(chi)}`, 'ok');
-        },
-      }) : null,
-      h('h3', {}, perMetodo ? 'Solo questo pagamento' : 'Chi ha pagato'),
-      scelta({
-        opzioni: opzioniChi(ctx, { diviso: false }), valore: p.chi || (perMetodo ? null : padrone), etichetta: 'Chi ha pagato questa volta',
-        onCambia: (chi) => {
-          ctx.modifica('chiPagamento', { id: s.id, indice, chi: perMetodo && chi === padrone ? null : chi });
-          chiudi();
-        },
-      })),
-  });
-}
