@@ -1,6 +1,6 @@
 // Impostazioni: nomi, carte, rimborsi; password e chiave e "questo browser" come nell'app Casa; copia dei dati.
 
-import { h, icona, bottone, conferma, messaggio, sezione, scelta } from '../dom.js';
+import { h, icona, bottone, conferma, messaggio, sezione, scelta, pallino } from '../dom.js';
 import { nomeMetodo } from '../modello.js';
 import { formatEuro, formatGiorno, cent } from '../util.js';
 import { salvaChi, salvaConfig, cancellaTutto, testoFile } from '../archivio.js';
@@ -11,9 +11,11 @@ import { apriCambiaPassword, apriRinnovaChiave, dataLunga } from './password.js'
 export function vistaImpostazioni(ctx) {
   const { dati, archivio, config } = ctx;
 
+  // ognuno con il suo colore, lo stesso dei grafici: nell'app si vedono solo i nomi, mai "lui" e "lei"
+  const COLORE = { lui: 'In blu', lei: 'In arancione' };
   const nomi = sezione('Nomi', h('div', { class: 'scheda modulo griglia' },
     ['lui', 'lei'].map((k) => h('div', {},
-      h('label', { for: `nome-${k}` }, k === 'lui' ? 'Lui' : 'Lei'),
+      h('label', { for: `nome-${k}`, class: 'etichetta-colore' }, pallino(k), h('span', {}, COLORE[k])),
       h('input', {
         id: `nome-${k}`, type: 'text', value: dati.persone[k].nome, autocomplete: 'off', maxlength: '20',
         onChange: (e) => {

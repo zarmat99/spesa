@@ -354,6 +354,7 @@ details.scheda[open] > summary { margin-bottom: 10px; }
 .modulo .sconto { display: grid; grid-template-columns: 1fr 110px; gap: 10px; align-items: center; color: var(--testo); margin: 0; }
 .griglia { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .modulo.griglia label { margin-top: 0; display: block; margin-bottom: 4px; }
+.modulo.griglia label.etichetta-colore { display: flex; align-items: center; gap: 6px; }
 
 input[type="text"], input[type="search"], input[type="password"], input[type="date"], input[type="time"], select, textarea {
   width: 100%; min-height: 44px; padding: 10px 12px;
