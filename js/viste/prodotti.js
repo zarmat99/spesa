@@ -328,13 +328,13 @@ export function vistaProdotti(ctx) {
   const nuovi = conta.nessuno && !['lui', 'lei', 'diviso'].includes(ui.prodottiFiltro);
   return h('div', { class: 'vista' },
     dati.lidl?.aggiornato
-      ? h('p', { class: 'nota fuori lidl-fonte' }, `Dal sito lidl.it, aggiornato ${O.quandoAggiornato(dati.lidl.aggiornato, ora)}: le offerte di questi giorni e una parte dell'assortimento fisso, non tutto il negozio. I vostri prodotti ci sono sempre. M, ½ o C valgono anche per quello che non avete ancora comprato.`)
+      ? h('p', { class: 'nota fuori lidl-fonte' }, `Dal sito lidl.it, aggiornato ${O.quandoAggiornato(dati.lidl.aggiornato, ora)}: le offerte di questi giorni, una parte dell'assortimento fisso e la spesa vista sul sito nelle settimane passate, non tutto il negozio. I vostri prodotti ci sono sempre. M, ½ o C valgono anche per quello che non avete ancora comprato.`)
       : null,
     h('div', { class: 'barra-cerca' }, icona('prodotti'), campo),
     h('div', { class: 'filtri' }, filtri),
     h('div', { class: `lidl-filtri${soloSconti ? '' : ' senza-sconti'}` }, sceltaCategoria, soloSconti),
     nuovi ? h('p', { class: 'nota fuori' }, `${conta.nessuno === 1 ? 'Un prodotto da assegnare' : `${conta.nessuno} prodotti da assegnare`}: tocca ${ctx.nome('lui').slice(0, 1)}, ½ o ${ctx.nome('lei').slice(0, 1)}. Vale per tutti gli scontrini.`) : null,
     ...(sezioni.length ? sezioni.map(sezione) : [vuoto('Nessun prodotto', ui.prodottiCerca.trim() && dati.lidl
-      ? 'Non l\'avete mai comprato e adesso non è sul sito Lidl, che pubblica solo le offerte di questi giorni e una parte dell\'assortimento fisso.'
+      ? 'Non l\'avete mai comprato e non è ancora passato dal sito Lidl, che pubblica solo le offerte di questi giorni e una parte dell\'assortimento fisso. La spesa che compare sul sito poi resta qui.'
       : 'Prova un\'altra parola o togli un filtro.')]));
 }
