@@ -304,6 +304,11 @@ button { cursor: pointer; }
 .riga-piede { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--testo-2); }
 .segnale { display: inline-flex; align-items: center; gap: 4px; color: var(--attenzione-testo); font-weight: 600; }
 .segnale .icona { width: 15px; height: 15px; }
+/* riepilogo: ultime spese, con chi ha pagato */
+.paganti { display: grid; gap: 6px; }
+/* il nome a sinistra, i metodi accanto: se sono lunghi vanno a capo nella loro colonna, non sotto il nome */
+.pagante { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; margin: 0; }
+.pagante .nota { font-size: 14px; overflow-wrap: anywhere; }
 
 .indietro { display: inline-flex; align-items: center; gap: 2px; font-size: 15px; color: var(--testo-2); text-decoration: none; margin: -4px 0 8px -6px; padding: 4px 6px; }
 
@@ -491,7 +496,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 .filtro-sconti.attivo { background: var(--accento); border-color: var(--accento); color: var(--su-accento); font-weight: 650; }
 
 /* una riga dell'elenco unico: foto e testo (si toccano per il dettaglio), prezzo a destra, M ½ C sotto il testo */
-.lista.scheda.prodotti-tutti > li.riga-prodotto, .lista.lidl > li.riga-prodotto {
+.lista.scheda.prodotti-tutti > li.riga-prodotto {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "apri prezzo" "scelta prezzo";
   gap: 8px 10px; align-items: start; padding: 12px 0;
 }
@@ -528,7 +533,6 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 .lidl-dettaglio .dati-tecnici { margin: 4px 0 0; }
 .lidl-punti { margin: 0; padding-left: 20px; display: grid; gap: 4px; font-size: 14px; color: var(--testo-2); }
 .lidl-dettaglio .bottone { justify-self: start; }
-.lidl-riepilogo .lista { margin: 6px 0 4px; }
 /* visti sul sito nelle settimane passate: prezzo di riferimento smorzato */
 .lidl-prezzo.passato .lidl-euro { font-size: 15px; font-weight: 600; color: var(--testo-2); }
 .foto-everli { display: grid; gap: 6px; margin-bottom: 4px; }

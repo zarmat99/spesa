@@ -58,6 +58,16 @@ export function pagamentoDaVerificare(p, metodi) {
   return !p.chi && !metodi[p.metodo]?.chi && eCarta(p.metodo);
 }
 
+/**
+ * Pagamento che la banca non ha ancora confermato: chi ha pagato può ancora cambiare.
+ * verifiche = pagamenti.json → verifiche_banca: [{ scontrino: data dello scontrino, metodo, importo, esito, stato? }]
+ */
+export function pagamentoInAttesa(s, p, verifiche = []) {
+  return verifiche.some((v) => v.scontrino === s.data && v.metodo === p.metodo
+    && (v.importo == null || Math.abs(Number(v.importo) - Number(p.importo)) < 0.005)
+    && (v.stato === 'in_attesa' || /^in attesa\b/i.test(v.esito || '')));
+}
+
 /** Divisione di un solo scontrino. */
 export function analizzaScontrino(s, regole, metodi) {
   const r = {

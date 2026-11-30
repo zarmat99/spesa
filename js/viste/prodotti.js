@@ -17,7 +17,7 @@ const euro = (x) => formatEuro(cent(x));
 const unito = (t) => (t ? t.replace(/ = /g, ' = ').replace(/(\d) (?=[^\d\s])/g, '$1 ') : t);
 
 /** Le righe dell'elenco (prodotti Lidl e vostri), calcolate dai dati di adesso. */
-export function righeDi(ctx, ora = new Date()) {
+function righeDi(ctx, ora = new Date()) {
   const { dati } = ctx;
   return O.righeProdotti({ nostri: nostriProdotti(ctx), regole: dati.regole, regoleLidl: dati.regoleLidl || {}, lidl: dati.lidl, storico: dati.lidlStorico || [] }, ora);
 }
@@ -47,7 +47,7 @@ const nomeRiga = (r) => (r.lidl ? r.lidl.nome : r.nostro.nome);
 // Le foto (circa 115 KB l'una) si scaricano solo quando stanno per comparire sullo schermo.
 // Con loading="lazy" Safari le scarica quasi tutte subito: qui decide un IntersectionObserver, uguale per tutti.
 let osservatore = null;
-export function osservaFoto() {
+function osservaFoto() {
   osservatore?.disconnect(); // le righe di prima non ci sono più: niente riferimenti appesi
   osservatore = typeof IntersectionObserver === 'function'
     ? new IntersectionObserver((voci) => {
@@ -105,11 +105,11 @@ const volte = (n) => (n.volte === 1 ? '1 volta' : `${n.volte} volte`);
 // le righe riusate tra un disegno e l'altro usano sempre il contesto e l'ora di adesso
 let ctxAttuale = null;
 const attuale = (ctx) => ctxAttuale || ctx;
-/** Il contesto dell'ultimo disegno (anche la scheda del riepilogo usa queste righe). */
-export function usaContesto(ctx) { ctxAttuale = ctx; }
+/** Il contesto dell'ultimo disegno. */
+function usaContesto(ctx) { ctxAttuale = ctx; }
 
-/** Una riga dell'elenco: foto, nome, dettagli, quando è in negozio, prezzo e (di solito) M ½ C. */
-export function rigaProdotto(ctx, r, ora, { conScelta = true } = {}) {
+/** Una riga dell'elenco: foto, nome, dettagli, quando è in negozio, prezzo e M ½ C. */
+function rigaProdotto(ctx, r, ora) {
   const p = r.lidl, n = r.nostro;
   const dettagli = p ? [p.confezione, p.unitario].filter(Boolean).map(unito).join(' · ') : `${volte(n)} · ${formatEuro(n.cents)}`;
   let nota = null;
@@ -126,10 +126,10 @@ export function rigaProdotto(ctx, r, ora, { conScelta = true } = {}) {
   return h('li', { class: `riga-prodotto${r.nuovo ? ' nuovo' : ''}`, dataset: { chiave: r.chiave } },
     apri,
     p ? colonnaPrezzo(p) : null,
-    conScelta ? scelta({
+    scelta({
       opzioni: opzioniChi(ctx, { brevi: true }), valore: r.chi, etichetta: `Di chi è ${nomeRiga(r)}`, piccola: true,
       onCambia: (chi) => salvaChi(attuale(ctx), r, chi),
-    }) : null);
+    }));
 }
 
 // ---------- dettaglio ----------

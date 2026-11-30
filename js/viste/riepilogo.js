@@ -1,11 +1,12 @@
-// Pagina principale: quanto si è speso, di chi è, chi deve a chi.
+// Pagina principale: quanto si è speso, di chi è, chi deve a chi, e chi ha pagato le ultime spese.
 
-import { h, scelta, bottone, apriFoglio, messaggio, sezione, icona } from '../dom.js';
-import { calcola, daFare, saldoComplessivo } from '../modello.js';
-import { barraParti, legenda, barreOrizzontali } from '../grafici.js';
-import { formatEuro, formatGiorno, formatMese, leggiImporto, euro, idCasuale } from '../util.js';
+import { h, scelta, bottone, apriFoglio, messaggio, sezione, icona, pallino } from '../dom.js';
+import { calcola, daFare, saldoComplessivo, analizzaScontrino, chiPagamento, nomeMetodo, pagamentoDaVerificare, pagamentoInAttesa } from '../modello.js';
+import { barraParti, legenda } from '../grafici.js';
+import { formatEuro, formatGiorno, formatOra, leggiImporto, euro, idCasuale, cent } from '../util.js';
 import { selettorePeriodo, opzioniChi, nomePeriodo, vuoto } from './comuni.js';
-import { schedaLidl } from './lidl.js';
+
+const ULTIME = 5;
 
 export function vistaRiepilogo(ctx) {
   const { dati, ui } = ctx;
@@ -22,9 +23,7 @@ export function vistaRiepilogo(ctx) {
     schedaTotale(ctx, conti),
     schedaPersone(ctx, conti),
     schedaSaldo(ctx),
-    schedaLidl(ctx),
-    ui.periodo === 'tutto' && conti.perMese.length >= 2 ? schedaMesi(ctx, conti) : null,
-    schedaCategorie(ctx, conti));
+    schedaUltimeSpese(ctx));
 }
 
 // ---------- da sistemare ----------
@@ -161,44 +160,65 @@ function segnaRimborso(ctx, da, a, cents) {
   });
 }
 
-// ---------- per mese e per categoria ----------
+// ---------- ultime spese, con chi ha pagato ----------
 
-function schedaMesi(ctx, c) {
-  const righe = [...c.perMese].reverse().map((m) => ({
-    etichetta: formatMese(m.mese),
-    totale: m.totale,
-    parti: [
-      { chi: 'lui', cents: m.proprio.lui, nome: ctx.nome('lui') },
-      { chi: 'diviso', cents: m.diviso, nome: 'Diviso' },
-      { chi: 'lei', cents: m.proprio.lei, nome: ctx.nome('lei') },
-      { chi: 'nessuno', cents: m.nessuno, nome: 'Da assegnare' },
-    ],
-    nota: `${m.spese === 1 ? '1 spesa' : `${m.spese} spese`} · ${ctx.nome('lui')} ${formatEuro(m.parte.lui)} · ${ctx.nome('lei')} ${formatEuro(m.parte.lei)}`,
-  }));
-  return sezione('Mese per mese', h('div', { class: 'scheda' }, barreOrizzontali(righe, { descrizione: 'Spesa per mese' }), legendaPersone(ctx)));
+// Sempre le più recenti, qualunque sia il periodo scelto in alto (come "Chi deve a chi", che vale su tutto).
+function schedaUltimeSpese(ctx) {
+  const ordinati = [...ctx.dati.scontrini].sort((a, b) => b.data.localeCompare(a.data) || b.id.localeCompare(a.id));
+  return sezione('Ultime spese',
+    h('ul', { class: 'lista scheda ultime-spese' }, ordinati.slice(0, ULTIME).map((s) => rigaSpesa(ctx, s))),
+    ordinati.length > ULTIME
+      ? h('div', { class: 'azioni fuori' }, h('a', { href: '#/scontrini', class: 'bottone secondario' }, `Tutti gli scontrini (${ordinati.length})`))
+      : null);
 }
 
-function schedaCategorie(ctx, c) {
-  const righe = c.perCategoria.map((x) => ({
-    etichetta: x.categoria,
-    totale: x.totale,
-    parti: [
-      { chi: 'lui', cents: x.lui, nome: ctx.nome('lui') },
-      { chi: 'diviso', cents: x.diviso, nome: 'Diviso' },
-      { chi: 'lei', cents: x.lei, nome: ctx.nome('lei') },
-      { chi: 'nessuno', cents: x.nessuno, nome: 'Da assegnare' },
-    ],
-  }));
-  return sezione('Per categoria', h('div', { class: 'scheda' },
-    barreOrizzontali(righe, { descrizione: 'Spesa per categoria' }),
-    legendaPersone(ctx),
-    h('p', { class: 'nota' }, 'Tocca una categoria per vedere gli importi.')));
+function rigaSpesa(ctx, s) {
+  const { regole, metodi, verifiche } = ctx.dati;
+  const a = analizzaScontrino(s, regole, metodi);
+  const paganti = pagantiDi(s, metodi, verifiche);
+  const unoSolo = paganti.length === 1;
+  const problemi = a.nessuno > 0 || a.pagato.nessuno > 0;
+  return h('li', {},
+    h('a', { href: `#/scontrino/${encodeURIComponent(s.id)}`, class: 'riga-scontrino riga-spesa' },
+      h('div', { class: 'riga-testa' },
+        h('span', { class: 'giorno' }, formatGiorno(s.data)),
+        h('span', { class: 'ora' }, formatOra(s.data)),
+        h('span', { class: 'importo' }, formatEuro(a.totale))),
+      h('div', { class: 'paganti' }, paganti.map((x) => h('p', { class: 'pagante' },
+        h('span', { class: `chip chi-${x.chi}` }, pallino(x.chi), x.chi === 'nessuno' ? 'Chi ha pagato?' : ctx.nome(x.chi)),
+        h('span', { class: 'nota' }, [
+          unoSolo && x.chi !== 'nessuno' ? 'ha pagato' : formatEuro(x.cents),
+          x.metodi.join(' + '),
+          x.daVerificare ? 'carta da verificare con la banca' : null,
+        ].filter(Boolean).join(' · '))))),
+      h('div', { class: 'riga-piede' },
+        h('span', {}, `Parte di ${ctx.nome('lui')} ${formatEuro(a.parte.lui)} · di ${ctx.nome('lei')} ${formatEuro(a.parte.lei)}`),
+        problemi ? h('span', { class: 'segnale' }, icona('avviso'), 'da sistemare') : null)));
 }
 
-function legendaPersone(ctx) {
-  return legenda([
-    { chi: 'lui', nome: ctx.nome('lui') },
-    { chi: 'diviso', nome: 'Diviso' },
-    { chi: 'lei', nome: ctx.nome('lei') },
-  ], { inRiga: true });
+/** Chi ha pagato uno scontrino: una voce per persona, con quanto e con che cosa (in breve). */
+function pagantiDi(s, metodi, verifiche) {
+  const perChi = new Map();
+  for (const p of s.pagamenti) {
+    const chi = chiPagamento(p, metodi) || 'nessuno';
+    if (!perChi.has(chi)) perChi.set(chi, { chi, cents: 0, metodi: [], daVerificare: false });
+    const x = perChi.get(chi);
+    x.cents += cent(p.importo);
+    // la banca non l'ha ancora confermato: chi ha pagato potrebbe cambiare
+    const nome = `${metodoBreve(p.metodo, metodi)}${pagamentoInAttesa(s, p, verifiche) ? ' (da confermare)' : ''}`;
+    if (!x.metodi.includes(nome)) x.metodi.push(nome);
+    if (pagamentoDaVerificare(p, metodi)) x.daVerificare = true;
+  }
+  return [...perChi.values()].sort((a, b) => b.cents - a.cents);
+}
+
+/** "Buoni pasto", "Bancomat", "Mastercard •••• 1234": abbastanza per riconoscere la carta, senza allungare la riga. */
+function metodoBreve(chiave, metodi) {
+  const standard = nomeMetodo(chiave, {});
+  const salvato = metodi[chiave]?.nome;
+  if (salvato && salvato !== standard) return salvato; // un nome scelto da voi resta com'è
+  const tipo = chiave.split(':')[0];
+  if (tipo === 'edenred' || tipo === 'buoni_pasto') return 'Buoni pasto';
+  if (tipo === 'pagobancomat') return 'Bancomat';
+  return standard;
 }
