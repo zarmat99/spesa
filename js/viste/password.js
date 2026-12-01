@@ -9,7 +9,7 @@ import { cifra, decifra } from '../cifra.js';
 import { testoFile, Archivio } from '../archivio.js';
 
 export const MINIMO = 10;
-const REGOLA = `almeno ${MINIMO} caratteri; meglio una frase di parole a caso`;
+const REGOLA = `Almeno ${MINIMO} caratteri; meglio una frase di parole a caso.`;
 
 /** Dove sta l'app su GitHub: utente.github.io/repo/ -> utente/repo. */
 export function repoApp() {
@@ -55,9 +55,12 @@ export function messaggioErrore(e, cosa = 'dati') {
 
 // ---------- pezzi dei fogli (aspetto di Spesa, logica di Casa) ----------
 
-/** Etichetta e campo; quelli delle password hanno l'occhio per vedere cosa si scrive. */
-function campo(id, etichetta, tipo = 'password', attributi = {}) {
-  const input = h('input', { id, type: tipo, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', ...attributi });
+/**
+ * Etichetta corta e campo; le regole stanno sotto, in un aiuto (non più tra parentesi nell'etichetta).
+ * Quelli delle password hanno l'occhio dentro al campo, per vedere cosa si scrive.
+ */
+function campo(id, etichetta, tipo = 'password', attributi = {}, aiuto = null) {
+  const input = h('input', { id, type: tipo, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'aria-describedby': aiuto ? `${id}-aiuto` : null, ...attributi });
   let corpo = input;
   if (tipo === 'password') {
     const occhio = h('button', {
@@ -70,11 +73,14 @@ function campo(id, etichetta, tipo = 'password', attributi = {}) {
     }, icona('occhio'));
     corpo = h('div', { class: 'campo-con-bottone' }, input, occhio);
   }
-  return { input, elemento: h('div', { class: 'modulo' }, h('label', { for: id }, etichetta), corpo) };
+  return {
+    input,
+    elemento: h('div', { class: 'modulo' }, h('label', { for: id }, etichetta), corpo, aiuto ? h('p', { class: 'aiuto', id: `${id}-aiuto` }, aiuto) : null),
+  };
 }
 
-function testata(titolo) {
-  return h('h2', { class: 'titolo-scheda' }, titolo);
+function testata(titolo, ic = null) {
+  return h('h2', { class: 'titolo-scheda' }, ic ? icona(ic) : null, titolo);
 }
 
 /** Pulsante principale che mostra "Salvo…"/"Controllo…" mentre lavora, e un paragrafo per gli errori. */
@@ -133,9 +139,9 @@ async function cifraESalva(config, password, scadenza) {
  */
 export function foglioConfigura({ rinnova = false, chiudi = null, alFinire }) {
   const { app, dati } = nomi();
-  const chiave = campo('d-chiave', `Chiave (Contents in lettura e scrittura, su ${app} e ${dati})`);
+  const chiave = campo('d-chiave', 'Chiave di GitHub', 'password', {}, `Contents in lettura e scrittura, su ${app} e ${dati}.`);
   const scadenza = campo('d-scadenza', 'La chiave scade il', 'date');
-  const nuova = campo('d-nuova', `Password della spesa (${REGOLA})`, 'password', { autocomplete: 'new-password' });
+  const nuova = campo('d-nuova', 'Password della spesa', 'password', { autocomplete: 'new-password' }, REGOLA);
   const ripeti = campo('d-ripeti', 'Ripeti la password', 'password', { autocomplete: 'new-password' });
   const a = azione(rinnova ? 'Salva' : 'Configura e apri la spesa');
   return h('form', {
@@ -195,7 +201,7 @@ export function foglioPrivata({ blob, alFinire, dimenticata }) {
       return alFinire(config);
     },
   },
-  testata('La spesa è privata'),
+  testata('La spesa è privata', 'lucchetto'),
   h('p', { class: 'nota' }, 'Scrivi la password della spesa: questo telefono se la ricorda.'),
   // il gestore delle password del telefono la può ricordare (utente "Spesa")
   h('input', { type: 'text', name: 'username', autocomplete: 'username', value: 'Spesa', hidden: true, 'aria-hidden': 'true', tabindex: '-1' }),
@@ -212,7 +218,7 @@ export function apriCambiaPassword(config, alFinire) {
   apriFoglio({
     titolo: 'Cambia la password',
     contenuto: (chiudi) => {
-      const nuova = campo('d-nuova', `Nuova password (${REGOLA})`, 'password', { autocomplete: 'new-password' });
+      const nuova = campo('d-nuova', 'Nuova password', 'password', { autocomplete: 'new-password' }, REGOLA);
       const ripeti = campo('d-ripeti', 'Ripeti la nuova password', 'password', { autocomplete: 'new-password' });
       const a = azione('Cambia la password');
       return h('form', {

@@ -1,8 +1,9 @@
 // Pezzi in comune tra le pagine.
 
-import { h, scelta, pallino, apriFoglio, messaggio } from '../dom.js';
-import { nomeLeggibile, mesiPresenti, indovinaCategoria } from '../modello.js';
-import { formatMese, formatMeseBreve, formatEuro, formatGiorno, cent } from '../util.js';
+import { h, icona, scelta, pallino, apriFoglio, messaggio } from '../dom.js';
+import { nomeLeggibile, mesiPresenti, indovinaCategoria, analizzaScontrino, chiPagamento } from '../modello.js';
+import { barraParti } from '../grafici.js';
+import { formatMese, formatMeseBreve, formatEuro, formatGiorno, formatOra, cent, iniziali } from '../util.js';
 
 const GIORNO_MESE = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short' });
 const giornoMese = (d) => GIORNO_MESE.format(new Date(`${String(d).slice(0, 10)}T12:00`));
@@ -17,9 +18,66 @@ export function statoSpesa(s, pareggiate) {
   return r ? `Pareggiata il ${giornoMese(r.data)}` : null;
 }
 
-/** Un pareggio in una riga: "<chi ha dato> → <chi ha ricevuto>, lun 30 nov", con i vostri nomi. */
+/**
+ * Lo stato di una spesa come etichetta, con il suo segno (mai solo il colore): pareggiata (spunta, verde)
+ * o invalidata (cerchio barrato, grigio). Il testo è quello di statoSpesa(). null se non c'è niente da dire.
+ */
+export function etichettaStato(s, pareggiate, { tag = 'span', classe = '', fine = '' } = {}) {
+  const testo = statoSpesa(s, pareggiate);
+  if (!testo) return null;
+  const invalidata = Boolean(s.invalidato);
+  // sullo schermo "30 nov" e «Chi deve a chi» non si spezzano a metà (il testo è sempre quello di statoSpesa)
+  const unito = testo.replace(/(\d{1,2}) ([a-z]{3})\b/g, '$1 $2').replace(/«[^»]*»/g, (x) => x.replace(/ /g, ' '));
+  return h(tag, { class: `stato-spesa ${invalidata ? 'neutro' : 'ok'}${classe ? ` ${classe}` : ''}` },
+    icona(invalidata ? 'invalidata' : 'pareggiata'), h('span', {}, `${unito}${fine}`));
+}
+
+/** Chi ha pagato uno scontrino: una voce per persona, con quanto (lo dice finanze: mai la carta). */
+export function pagantiDi(s, metodi) {
+  const perChi = new Map();
+  for (const p of s.pagamenti) {
+    const chi = chiPagamento(p, metodi);
+    perChi.set(chi, (perChi.get(chi) || 0) + cent(p.importo));
+  }
+  return [...perChi.entries()].map(([chi, cents]) => ({ chi, cents })).sort((a, b) => b.cents - a.cents);
+}
+
+/**
+ * Una spesa in una riga, la stessa nel Riepilogo e in Scontrini: giorno, ora e totale; chi ha pagato;
+ * (barra: in Scontrini) come si divide; la parte di ciascuno, lo stato nei conti tra voi, se c'è da sistemare.
+ */
+export function rigaSpesa(ctx, s, pareggiate, { barra = false } = {}) {
+  const { regole, metodi } = ctx.dati;
+  const a = analizzaScontrino(s, regole, metodi);
+  const paganti = pagantiDi(s, metodi);
+  const unoSolo = paganti.length === 1;
+  return h('li', {},
+    h('a', { href: `#/scontrino/${encodeURIComponent(s.id)}`, class: 'riga-scontrino riga-spesa' },
+      h('div', { class: 'riga-testa' },
+        h('span', { class: 'giorno' }, formatGiorno(s.data)),
+        h('span', { class: 'ora' }, formatOra(s.data)),
+        // una spesa invalidata non conta nei conti tra voi: il totale resta, smorzato
+        h('span', { class: `importo${s.invalidato ? ' non-conta' : ''}` }, formatEuro(a.totale)),
+        icona('avanti', 'icona chevron')),
+      h('div', { class: 'paganti' }, paganti.map((x) => h('p', { class: 'pagante' },
+        pallino(x.chi), h('span', { class: 'nome' }, ctx.nome(x.chi)), ' ',
+        h('span', { class: 'nota' }, unoSolo ? 'ha pagato' : formatEuro(x.cents))))),
+      // una spesa invalidata non si divide: niente barra né parti
+      barra && !s.invalidato ? barraParti([
+        { chi: 'lui', cents: a.proprio.lui, nome: ctx.nome('lui') },
+        { chi: 'diviso', cents: a.diviso, nome: 'Diviso' },
+        { chi: 'lei', cents: a.proprio.lei, nome: ctx.nome('lei') },
+        { chi: 'nessuno', cents: a.nessuno, nome: 'Da assegnare' },
+      ], { descrizione: 'Divisione' }) : null,
+      h('div', { class: 'riga-piede' },
+        s.invalidato ? null : h('span', {}, `Parte di ${ctx.nome('lui')} ${formatEuro(a.parte.lui)} · di ${ctx.nome('lei')} ${formatEuro(a.parte.lei)}`),
+        etichettaStato(s, pareggiate),
+        a.nessuno > 0 ? h('span', { class: 'segnale' }, icona('avviso'), 'da sistemare') : null)));
+}
+
+/** Un pareggio in una riga: "<chi ha dato> → <chi ha ricevuto>, lun 30 nov", con i vostri nomi (la data non si spezza). */
 export function pareggioBreve(ctx, r) {
-  return `${ctx.nome(r.da)} → ${ctx.nome(r.a)}, ${formatGiorno(`${r.data}T00:00`).toLowerCase()}`;
+  return `${ctx.nome(r.da)} → ${ctx.nome(r.a)}, ${formatGiorno(`${r.data}T00:00`).toLowerCase().replace(/ /g, ' ')}`;
 }
 
 /** Nota di un pareggio, per ricordarsi com'è stato fatto ("in contanti", "con un bonifico"...). Vuota: si toglie. */
@@ -72,18 +130,18 @@ export function nostriProdotti(ctx) {
   }));
 }
 
-/** Opzioni Lui / Diviso / Lei per il controllo a scelta. */
+/** Le iniziali delle due persone (dai nomi, mai scritte a mano): { lui, lei }. */
+export function inizialiDi(ctx) {
+  return iniziali(ctx.nome('lui'), ctx.nome('lei'));
+}
+
+/** Opzioni Lui / Diviso / Lei per il controllo a scelta (brevi: le iniziali e ½, con il nome intero per chi non vede). */
 export function opzioniChi(ctx, { diviso = true, brevi = false } = {}) {
-  // iniziali; se coincidono ("Lui"/"Lei") servono due lettere
-  const uguali = ctx.nome('lui').slice(0, 1).toUpperCase() === ctx.nome('lei').slice(0, 1).toUpperCase();
-  const iniziale = (chi) => {
-    const n = ctx.nome(chi);
-    return uguali ? n.slice(0, 1).toUpperCase() + n.slice(1, 2) : n.slice(0, 1).toUpperCase();
-  };
-  const voci = [{ valore: 'lui' }, ...(diviso ? [{ valore: 'diviso' }] : []), { valore: 'lei' }];
-  return voci.map(({ valore }) => ({
+  const ini = brevi ? inizialiDi(ctx) : null;
+  const voci = ['lui', ...(diviso ? ['diviso'] : []), 'lei'];
+  return voci.map((valore) => ({
     valore,
-    testo: brevi ? (valore === 'diviso' ? '½' : iniziale(valore)) : ctx.nome(valore),
+    testo: brevi ? (valore === 'diviso' ? '½' : ini[valore]) : ctx.nome(valore),
     aria: ctx.nome(valore),
     classe: `chi-${valore}`,
     pallino: brevi ? null : valore,
@@ -110,7 +168,9 @@ export function etichettaChi(ctx, chi) {
   return h('span', { class: 'etichetta-chi' }, pallino(chi), h('span', {}, ctx.nome(chi)));
 }
 
-/** Stato vuoto con un invito a fare qualcosa. */
-export function vuoto(titolo, testo, azione) {
-  return h('div', { class: 'vuoto' }, h('h2', {}, titolo), testo ? h('p', {}, testo) : null, azione || null);
+/** Stato vuoto: un segno, il titolo, due parole e un invito a fare qualcosa. */
+export function vuoto(titolo, testo, azione, ic = 'scontrini') {
+  return h('div', { class: 'vuoto' },
+    h('span', { class: 'vuoto-segno', 'aria-hidden': 'true' }, icona(ic)),
+    h('h2', {}, titolo), testo ? h('p', {}, testo) : null, azione || null);
 }

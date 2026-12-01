@@ -8,7 +8,9 @@ import { formatEuro, formatGiorno, cent, euro, leggiImporto, formatNumero } from
 import { leggibile, opzioniChi } from './comuni.js';
 import { chiDaLidl } from '../offerte.js';
 
-/** Per un prodotto mai visto: la scelta M, ½ o C fatta prima sul prodotto Lidl corrispondente, se c'è. */
+const NB = ' '; // spazio che non va a capo
+
+/** Per un prodotto mai visto: di chi è secondo la scelta fatta prima sul prodotto Lidl corrispondente, se c'è. */
 const sceltaDaLidl = (ctx, a) => (ctx.dati.regole[a.nome] ? null : chiDaLidl(leggibile(ctx, a.nome), ctx.dati.regoleLidl));
 
 export function vistaAggiungi(ctx) {
@@ -29,7 +31,10 @@ function faseScelta(ctx, errore) {
   return h('div', { class: 'vista' },
     errore ? h('div', { class: 'banda errore', role: 'alert' }, icona('avviso'), h('span', {}, errore)) : null,
     h('section', { class: 'scheda aggiungi' },
-      h('h2', { class: 'titolo-scheda' }, 'Aggiungi uno scontrino'),
+      h('span', { class: 'aggiungi-segno', 'aria-hidden': 'true' }, icona('scontrini')),
+      // "Aggiungi" è già nella testata: qui si dice da dove
+      h('h2', { class: 'titolo-scheda' }, 'Dagli screenshot di Lidl Plus'),
+      // i passi sono numerati dal CSS (cerchi con i numeri)
       h('ol', { class: 'passi' },
         h('li', {}, 'Nell\'app Lidl Plus apri lo scontrino.'),
         h('li', {}, 'Fai uno screenshot lungo, a scorrimento, oppure più screenshot di seguito, dall\'inizio alla fine.'),
@@ -53,6 +58,7 @@ async function leggiFoto(ctx, files) {
   const bozza = { fase: 'lettura', avanzamento: { fase: 'Preparo il lettore di testo…', quota: 0 } };
   ctx.app.bozza = bozza;
   ctx.ridisegna();
+  window.scrollTo(0, 0); // una fase nuova comincia dall'alto
   try {
     const { leggiImmagini } = await import('../ocr.js');
     const gruppi = await leggiImmagini(files, (av) => {
@@ -79,12 +85,12 @@ function faseLettura(ctx) {
       h('div', { class: 'avanzamento-pieno', style: { width: `${Math.round(av.quota * 100)}%` } })),
     h('p', { id: 'avanzamento-testo' }, av.fase),
     h('p', { class: 'nota' }, 'La prima volta scarico il lettore di testo (circa 6 MB): poi resta sul telefono.'),
-    bottone('Annulla', async () => {
+    h('div', { class: 'azioni fuori' }, bottone('Annulla', async () => {
       ctx.app.bozza = null;
       const { chiudiLettore } = await import('../ocr.js');
       chiudiLettore();
       ctx.ridisegna();
-    }, { tipo: 'testo' })));
+    }, { tipo: 'secondario' }))));
 }
 
 function aggiornaAvanzamento(av) {
@@ -115,6 +121,8 @@ function preparaBozza(ctx, righe, fonte) {
   };
   ricontrolla(ctx.app.bozza);
   ctx.ridisegna();
+  // la revisione comincia dall'alto, con gli articoli nel primo schermo (anche dopo aver incollato il testo più in basso)
+  window.scrollTo(0, 0);
 }
 
 /** Ricalcola netti, totali e controlli dopo ogni modifica a mano. */
@@ -146,8 +154,6 @@ function faseRevisione(ctx) {
   const { dati } = ctx;
   const c = b.controlli;
   const esistente = dati.scontrini.find((x) => x.id === s.id);
-  const giorno = (s.data || '').slice(0, 10);
-  const ora = (s.data || '').slice(11, 16);
 
   let banda;
   if (b.documentiDiversi) {
@@ -158,7 +164,7 @@ function faseRevisione(ctx) {
     banda = h('div', { class: 'banda ok', role: 'status' }, icona('ok'), h('span', {}, `Torna al centesimo: ${s.articoli.length} articoli, ${formatEuro(c.totale)}.`));
   } else {
     const parti = [];
-    if (c.totale == null) parti.push('Non ho trovato il totale: scrivilo qui sotto.');
+    if (c.totale == null) parti.push('Non ho trovato il totale: scrivilo con «Correggi».');
     else {
       if (!c.torna) parti.push(`Gli articoli fanno ${formatEuro(c.somma)}, ma il totale stampato è ${formatEuro(c.totale)}.`);
       if (!c.tornanoPagamenti) parti.push(`I pagamenti fanno ${formatEuro(c.pagato)}.`);
@@ -173,43 +179,86 @@ function faseRevisione(ctx) {
     ...b.avvisi.map((a) => a.testo),
   ];
 
-  const campi = h('section', { class: 'scheda modulo griglia' },
-    h('div', {}, h('label', { for: 'bozza-data' }, 'Data'), h('input', { id: 'bozza-data', type: 'date', value: giorno, onChange: (e) => { s.data = `${e.target.value}T${ora || '00:00'}`; ricontrolla(b); ctx.ridisegna(); } })),
-    h('div', {}, h('label', { for: 'bozza-ora' }, 'Ora'), h('input', { id: 'bozza-ora', type: 'time', value: ora, onChange: (e) => { s.data = `${giorno}T${e.target.value || '00:00'}`; ricontrolla(b); ctx.ridisegna(); } })),
-    h('div', {}, h('label', { for: 'bozza-doc' }, 'Documento'), h('input', { id: 'bozza-doc', type: 'text', value: s.documento || '', placeholder: '0000-0000', onChange: (e) => { s.documento = e.target.value.trim() || null; ricontrolla(b); ctx.ridisegna(); } })),
-    h('div', {}, h('label', { for: 'bozza-totale' }, 'Totale (€)'), h('input', {
-      id: 'bozza-totale', type: 'text', inputmode: 'decimal', value: s.totale == null ? '' : formatNumero(cent(s.totale)),
-      onChange: (e) => { const v = leggiImporto(e.target.value); s.totale = v == null ? null : euro(v); ricontrolla(b); ctx.ridisegna(); },
-    })));
-
   const articoli = sezione(`Articoli (${s.articoli.length})`,
     h('ul', { class: 'lista scheda articoli revisione' }, s.articoli.map((a, i) => rigaArticolo(ctx, b, a, i))),
     h('div', { class: 'azioni fuori' }, bottone('Aggiungi una riga', () => modificaArticolo(ctx, b, null), { tipo: 'testo', icona: 'piu' })));
 
   // chi ha pagato lo dice finanze: qui solo gli importi da controllare e la persona a cui contano
-  const pagamenti = sezione('Pagamenti', s.pagamenti.length
-    ? h('ul', { class: 'lista scheda' }, s.pagamenti.map((p, i) => rigaPagamento(ctx, b, p, i)))
+  const pagamenti = sezione('Chi ha pagato', s.pagamenti.length
+    ? h('ul', { class: 'lista scheda pagamento' }, s.pagamenti.map((p, i) => rigaPagamento(ctx, b, p, i)))
     : h('p', { class: 'nota fuori' }, 'Non ho trovato i pagamenti.'));
 
   const nuovi = s.articoli.filter((a) => !dati.regole[a.nome] && !b.scelte.righe[a.riga] && !sceltaDaLidl(ctx, a)).length;
   const salvabile = !esistente && !b.documentiDiversi && s.data && s.articoli.length && s.totale != null;
 
+  // prima la fascia e i dati in una riga, poi gli articoli (il lavoro vero); "Ricomincia", che cancella la lettura,
+  // in fondo e lontano da "Salva", che resta sempre in vista sopra la barra delle pagine
   return h('div', { class: 'vista' },
     banda,
-    note.length ? h('details', { class: 'scheda note-lettura', open: !c.torna || note.length <= 3 }, h('summary', {}, `Cosa ho sistemato e cosa controllare (${note.length})`), h('ul', {}, note.map((n) => h('li', {}, n)))) : null,
-    campi,
-    pagamenti,
+    rigaDati(ctx, b),
+    note.length ? h('details', { class: 'scheda note-lettura', open: !c.torna },
+      // il numero resta attaccato all'ultima parola: "controllare (2)" non si spezza
+      h('summary', {}, h('span', {}, `Cosa ho sistemato e cosa controllare${NB}`, h('span', { class: 'conta' }, `(${note.length})`))),
+      h('ul', {}, note.map((n) => h('li', {}, n)))) : null,
     articoli,
-    b.nonCapite?.length ? h('details', { class: 'scheda' }, h('summary', {}, `Righe che non ho capito (${b.nonCapite.length})`), h('ul', { class: 'testo-grezzo' }, b.nonCapite.map((r) => h('li', {}, r)))) : null,
+    pagamenti,
+    b.nonCapite?.length ? h('details', { class: 'scheda' },
+      h('summary', {}, h('span', {}, `Righe che non ho capito${NB}`, h('span', { class: 'conta' }, `(${b.nonCapite.length})`))),
+      h('ul', { class: 'testo-grezzo' }, b.nonCapite.map((r) => h('li', {}, r)))) : null,
     b.righe?.length ? h('details', { class: 'scheda' }, h('summary', {}, 'Testo letto'), h('pre', { class: 'testo-grezzo' }, b.righe.join('\n'))) : null,
+    h('div', { class: 'in-fondo' }, bottone('Ricomincia', async () => {
+      if (await conferma({ titolo: 'Ricominciare?', testo: 'La lettura di questo scontrino si perde.', si: 'Ricomincia', pericolo: true })) {
+        ctx.app.bozza = null;
+        ctx.ridisegna();
+      }
+    }, { tipo: 'pericolo', icona: 'aggiorna' })),
     h('div', { class: 'azioni in-fondo' },
-      bottone('Ricomincia', async () => {
-        if (await conferma({ titolo: 'Ricominciare?', testo: 'La lettura di questo scontrino si perde.', si: 'Ricomincia', pericolo: true })) {
-          ctx.app.bozza = null;
-          ctx.ridisegna();
-        }
-      }, { tipo: 'secondario' }),
       bottone(nuovi ? `Salva (${nuovi} da assegnare dopo)` : 'Salva lo scontrino', () => salva(ctx), { tipo: 'primario', disabilitato: !salvabile, icona: 'ok' })));
+}
+
+/** I dati dello scontrino in una riga (giorno e ora, documento, totale): si cambiano di rado, con "Correggi". */
+function rigaDati(ctx, b) {
+  const s = b.scontrino;
+  const ora = (s.data || '').slice(11, 16);
+  return h('section', { class: 'scheda bozza-riga', 'aria-label': 'Scontrino letto' },
+    h('p', { class: 'forte' }, s.data ? `${formatGiorno(s.data, true)}${ora ? `, ${ora}` : ''}` : h('span', { class: 'manca' }, 'Data da scrivere')),
+    h('p', { class: 'nota' },
+      // "documento 0412‑0093" e "totale 25,92 €" non si spezzano (‑ è un trattino che non va a capo): si va a capo solo al punto
+      s.documento ? [`documento${NB}`, h('span', { class: 'senza-a-capo' }, String(s.documento).replace(/-/g, '‑')), ' · '] : null,
+      s.totale == null ? h('span', { class: 'manca' }, 'totale da scrivere') : `totale${NB}${formatEuro(cent(s.totale))}`),
+    bottone('Correggi', () => correggiDati(ctx, b), { tipo: 'testo', icona: 'matita' }));
+}
+
+/** "Dati dello scontrino": i quattro campi di sempre (stessi id). Ogni cambio vale subito; "Fatto" chiude. */
+function correggiDati(ctx, b) {
+  const s = b.scontrino;
+  apriFoglio({
+    titolo: 'Dati dello scontrino',
+    contenuto: (chiudi) => {
+      // si legge sempre da tutti e quattro i campi: cambiare l'ora non riporta indietro la data appena cambiata
+      const applica = () => {
+        const giorno = data.value;
+        s.data = giorno ? `${giorno}T${ora.value || '00:00'}` : null;
+        s.documento = documento.value.trim() || null;
+        const v = leggiImporto(totale.value);
+        s.totale = v == null ? null : euro(v);
+        ricontrolla(b);
+        ctx.ridisegna();
+      };
+      // data e ora valgono anche a ogni "input": i selettori dei telefoni (Safari) cambiano il valore prima del "change"
+      const data = h('input', { id: 'bozza-data', type: 'date', value: (s.data || '').slice(0, 10), onChange: applica, onInput: applica });
+      const ora = h('input', { id: 'bozza-ora', type: 'time', value: (s.data || '').slice(11, 16), onChange: applica, onInput: applica });
+      const documento = h('input', { id: 'bozza-doc', type: 'text', value: s.documento || '', placeholder: '0000-0000', autocomplete: 'off', onChange: applica });
+      const totale = h('input', { id: 'bozza-totale', type: 'text', inputmode: 'decimal', value: s.totale == null ? '' : formatNumero(cent(s.totale)), autocomplete: 'off', onChange: applica });
+      return h('form', { class: 'modulo', onSubmit: (e) => { e.preventDefault(); applica(); chiudi(); } },
+        h('div', { class: 'modulo griglia' },
+          h('div', {}, h('label', { for: 'bozza-data' }, 'Data'), data),
+          h('div', {}, h('label', { for: 'bozza-ora' }, 'Ora'), ora),
+          h('div', {}, h('label', { for: 'bozza-doc' }, 'Documento'), documento),
+          h('div', {}, h('label', { for: 'bozza-totale' }, 'Totale'), h('div', { class: 'campo-euro' }, totale))),
+        h('div', { class: 'azioni' }, h('button', { type: 'submit', class: 'bottone primario' }, 'Fatto')));
+    },
+  });
 }
 
 function rigaArticolo(ctx, b, a, i) {
@@ -220,21 +269,25 @@ function rigaArticolo(ctx, b, a, i) {
   const nuovo = !regola;
   const sconto = a.sconti.reduce((t, x) => t + cent(x.importo), 0);
   const corretto = (b.controlli.correzioni || []).some((x) => x.riga === a.riga || (x.nome || '').startsWith(a.nome));
+  const sceltaChi = scelta({
+    opzioni: opzioniChi(ctx, { brevi: true }), valore: scelto, etichetta: `Di chi è ${leggibile(ctx, a.nome)}`, piccola: true,
+    onCambia: (chi) => { b.scelte.righe[a.riga] = chi; ctx.ridisegna(); },
+  });
+  // una riga nuova ancora senza scelta: tratteggio color attenzione
+  if (nuovo && !scelto) sceltaChi.classList.add('da-scegliere');
   return h('li', { class: `${nuovo ? 'nuovo' : ''}${corretto ? ' corretto' : ''}` },
     h('button', { type: 'button', class: 'riga-tocco', onClick: () => modificaArticolo(ctx, b, i) },
       h('div', { class: 'riga-principale' },
         h('span', {}, leggibile(ctx, a.nome), nuovo ? h('span', { class: 'etichetta-nuovo' }, 'nuovo') : null),
         h('span', { class: 'nota' }, [
           a.nome,
-          a.quantita !== 1 || a.unita === 'kg' ? `${a.unita === 'kg' ? `${a.quantita.toLocaleString('it-IT')} kg` : `${a.quantita} pz`} × ${formatNumero(cent(a.prezzo_unitario))}` : null,
-          sconto ? `sconto ${formatNumero(sconto)}` : null,
+          // quantità e prezzo non si spezzano a metà ("2 pz", "× 0,79")
+          a.quantita !== 1 || a.unita === 'kg' ? `${a.unita === 'kg' ? `${a.quantita.toLocaleString('it-IT')}${NB}kg` : `${a.quantita}${NB}pz`} ×${NB}${formatNumero(cent(a.prezzo_unitario))}` : null,
+          sconto ? `sconto${NB}${formatNumero(sconto).replace('-', '−')}` : null,
           daLidl && !b.scelte.righe[a.riga] ? 'scelto nei prodotti Lidl' : null,
         ].filter(Boolean).join(' · '))),
       h('span', { class: 'importo' }, formatEuro(cent(a.netto)))),
-    scelta({
-      opzioni: opzioniChi(ctx, { brevi: true }), valore: scelto, etichetta: `Di chi è ${leggibile(ctx, a.nome)}`, piccola: true,
-      onCambia: (chi) => { b.scelte.righe[a.riga] = chi; ctx.ridisegna(); },
-    }));
+    sceltaChi);
 }
 
 function rigaPagamento(ctx, b, p, i) {
@@ -283,10 +336,11 @@ function modificaArticolo(ctx, b, i) {
         },
       },
       h('label', { for: 'riga-nome' }, 'Nome sullo scontrino'), nome,
+      // gli importi hanno l'euro dentro al campo, a destra
       h('div', { class: 'griglia' },
-        h('div', {}, h('label', { for: 'riga-importo' }, 'Importo (€)'), importo),
+        h('div', {}, h('label', { for: 'riga-importo' }, 'Importo'), h('div', { class: 'campo-euro' }, importo)),
         h('div', {}, h('label', { for: 'riga-quantita' }, a.unita === 'kg' ? 'Chili' : 'Pezzi'), quantita)),
-      sconti.length ? h('fieldset', {}, h('legend', {}, 'Sconti (€)'), sconti.map((x) => h('label', { class: 'sconto' }, h('span', {}, x.descrizione), x.campo))) : null,
+      sconti.length ? h('fieldset', {}, h('legend', {}, 'Sconti'), sconti.map((x) => h('label', { class: 'sconto' }, h('span', {}, x.descrizione), h('span', { class: 'campo-euro' }, x.campo)))) : null,
       h('div', { class: 'azioni' },
         i == null ? null : bottone('Togli la riga', () => { s.articoli.splice(i, 1); ricontrolla(b); chiudi(); ctx.ridisegna(); }, { tipo: 'pericolo', icona: 'cestino' }),
         h('button', { type: 'submit', class: 'bottone primario' }, 'Fatto')));
@@ -312,7 +366,7 @@ function modificaPagamento(ctx, b, i) {
           ctx.ridisegna();
         },
       },
-      h('label', { for: 'pagamento-importo' }, 'Importo (€)'), importo,
+      h('label', { for: 'pagamento-importo' }, 'Importo'), h('div', { class: 'campo-euro' }, importo),
       h('div', { class: 'azioni' }, h('button', { type: 'submit', class: 'bottone primario' }, 'Fatto')));
     },
   });

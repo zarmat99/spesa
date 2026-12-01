@@ -19,10 +19,17 @@ const app = {
   ui: { periodo: 'tutto', tipicaChi: 'lui', prodottiFiltro: 'tutti', prodottiCerca: '' },
   bozza: null,
   rottaPrecedente: null,
+  daDove: null, // la pagina dell'app da cui si è arrivati (la freccia "indietro" ci torna con history.back())
+  testata: null, // titolo e opzioni della testata di adesso, per ridisegnare solo lei
+  salvatoAlle: 0, // quando è finito l'ultimo salvataggio: "Salvato" si legge per qualche secondo, poi resta l'icona
+  timerSalvato: null,
   caricamento: true,
   errore: null,
   stato: 'pronto', // pronto | salvataggio | errore
 };
+
+const QUIETE = 4000; // dopo un salvataggio "Salvato" resta scritto per 4 s; poi, se va tutto bene, solo l'icona
+const ORA_MINUTI = { hour: '2-digit', minute: '2-digit' };
 
 const NOMI_PREDEFINITI = { lui: 'Lui', lei: 'Lei' };
 
@@ -36,7 +43,7 @@ function datiCorrenti() {
   return {
     persone,
     regole: v.get('regole.json')?.regole || {},
-    regoleLidl: v.get('regole.json')?.lidl || {}, // M, C o ½ scelti sui prodotti Lidl non ancora comprati
+    regoleLidl: v.get('regole.json')?.lidl || {}, // di chi è (una persona o ½) scelto sui prodotti Lidl non ancora comprati
     catalogo: cat.prodotti || {},
     categorie: cat.categorie || [],
     metodi: pag.metodi || {},
@@ -98,24 +105,54 @@ function rottaAttuale() {
 
 const radice = () => document.getElementById('app');
 
-function testata(titolo, ctx) {
+/**
+ * Lo stato del salvataggio, in alto a destra. Quando va tutto bene è solo un'icona (la parola resta per chi
+ * usa un lettore di schermo, l'ora nel title); le parole compaiono quando servono: "Salvato" per 4 s
+ * dopo un salvataggio, "Salvo…", "Offline", "Non salvato".
+ */
+function statoSalvataggio() {
   const n = app.archivio?.inAttesa || 0;
-  let stato;
   if (app.stato === 'errore' && app.archivio?.ultimoErrore) {
     const e = app.archivio.ultimoErrore;
-    stato = h('button', { type: 'button', class: `stato ${e.tipo === 'rete' ? 'attesa' : 'errore'}`, onClick: () => messaggio(e.message, e.tipo === 'rete' ? 'info' : 'errore', 6000) },
-      icona(e.tipo === 'rete' ? 'offline' : 'avviso'), h('span', {}, e.tipo === 'rete' ? `Offline${n ? ` · ${n} da salvare` : ''}` : 'Non salvato'));
-  } else if (app.stato === 'salvataggio' || n) {
-    stato = h('span', { class: 'stato attesa' }, icona('nuvola'), h('span', {}, 'Salvo…'));
-  } else if (app.archivio?.ultimoAggiornamento) {
-    stato = h('span', { class: 'stato ok', title: `Aggiornato alle ${app.archivio.ultimoAggiornamento.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}` }, icona('ok'), h('span', {}, 'Salvato'));
+    const rete = e.tipo === 'rete';
+    return h('button', { type: 'button', class: `stato ${rete ? 'offline' : 'errore'}`, onClick: () => messaggio(e.message, rete ? 'info' : 'errore', 6000) },
+      icona(rete ? 'offline' : 'avviso'), h('span', {}, rete ? `Offline${n ? ` · ${n} da salvare` : ''}` : 'Non salvato'));
   }
-  return h('header', { class: 'testata' },
+  if (app.stato === 'salvataggio' || n) return h('span', { class: 'stato attesa' }, icona('nuvola'), h('span', {}, 'Salvo…'));
+  const aggiornato = app.archivio?.ultimoAggiornamento?.getTime() || 0;
+  if (!app.salvatoAlle && !aggiornato) return null;
+  if (app.salvatoAlle && Date.now() - app.salvatoAlle < QUIETE) return h('span', { class: 'stato' }, icona('nuvolaOk'), h('span', {}, 'Salvato'));
+  const salvato = app.salvatoAlle >= aggiornato;
+  const quando = new Date(salvato ? app.salvatoAlle : aggiornato).toLocaleTimeString('it-IT', ORA_MINUTI);
+  return h('span', { class: 'stato quieto', title: `${salvato ? 'Salvato' : 'Aggiornato'} alle ${quando}` }, icona('nuvolaOk'), h('span', {}, 'Salvato'));
+}
+
+/**
+ * La testata: titolo, stato del salvataggio, ingranaggio. indietro: indirizzo di riserva della freccia
+ * (dettaglio di uno scontrino, Impostazioni); se l'app conosce la pagina di prima, la freccia ci torna.
+ */
+function testata(titolo, { indietro = null, ingranaggio = true } = {}) {
+  return h('header', { class: `testata${indietro ? ' con-indietro' : ''}` },
+    indietro ? h('a', {
+      href: indietro, class: 'bottone-icona indietro', 'aria-label': 'Indietro',
+      // la pagina di prima può essere '' (l'app aperta senza #): vale anche quella
+      onClick: (e) => { if (app.daDove != null) { e.preventDefault(); history.back(); } },
+    }, icona('indietro')) : null,
     h('h1', {}, titolo),
     h('div', { class: 'testata-destra' },
-      stato,
-      h('a', { href: '#/impostazioni', class: 'bottone-icona', 'aria-label': 'Impostazioni' }, icona('impostazioni'))));
+      statoSalvataggio(),
+      ingranaggio ? h('a', { href: '#/impostazioni', class: 'bottone-icona', 'aria-label': 'Impostazioni' }, icona('impostazioni')) : null));
 }
+
+/** Ridisegna solo la testata (per esempio mentre si scrive in un campo). false se non c'è. */
+function rifaiTestata() {
+  const vecchia = radice()?.querySelector('header.testata');
+  if (!vecchia || !app.testata) return false;
+  vecchia.replaceWith(testata(app.testata.titolo, app.testata.opzioni));
+  return true;
+}
+
+const muoviPiano = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
 function barraPagine(attiva, ctx) {
   const df = daFare(ctx.dati);
@@ -123,10 +160,31 @@ function barraPagine(attiva, ctx) {
     href: p.rotta,
     class: `${p.centrale ? 'centrale' : ''}${p.rotta === attiva ? ' attiva' : ''}`,
     'aria-current': p.rotta === attiva ? 'page' : null,
+    // toccare la pagina in cui si è riporta in cima (da un dettaglio, invece, si va alla sua pagina)
+    onClick: (e) => {
+      if ((location.hash || '#/') !== p.rotta) return;
+      e.preventDefault();
+      window.scrollTo({ top: 0, behavior: muoviPiano() ? 'auto' : 'smooth' });
+    },
   },
   h('span', { class: 'pagine-icona' }, icona(p.icona),
     p.rotta === '#/prodotti' && df.prodotti.length ? h('span', { class: 'bollino', 'aria-label': `${df.prodotti.length} da assegnare` }, String(df.prodotti.length)) : null),
   h('span', { class: 'pagine-testo' }, p.breve || p.titolo))));
+}
+
+/**
+ * La pagina dell'app da cui si è arrivati: la freccia "indietro" ci torna con history.back(). Si scrive nella voce
+ * della cronologia, così vale anche tornando avanti e indietro o dopo un ricaricamento; aperta da fuori
+ * (un collegamento, la prima apertura) non c'è, e la freccia va alla pagina di riserva.
+ */
+function ricordaDaDove() {
+  const voce = history.state;
+  if (voce && typeof voce === 'object' && 'daDove' in voce) {
+    app.daDove = voce.daDove;
+    return;
+  }
+  app.daDove = app.rottaPrecedente;
+  try { history.replaceState({ ...(voce && typeof voce === 'object' ? voce : {}), daDove: app.daDove }, ''); } catch { /* senza cronologia resta il collegamento */ }
 }
 
 export function disegna() {
@@ -152,20 +210,23 @@ export function disegna() {
 
   const r = rottaAttuale();
   const ctx = contesto();
-  let vista, titolo;
+  let vista, titolo, opzioni = {};
   switch (r.nome) {
     case 'tipica': titolo = 'Spesa tipica'; vista = vistaTipica(ctx); break;
     case 'scontrini': titolo = 'Scontrini'; vista = vistaScontrini(ctx); break;
-    case 'scontrino': titolo = 'Scontrino'; vista = vistaScontrino(ctx, r.id); break;
+    case 'scontrino': titolo = 'Scontrino'; opzioni = { indietro: '#/scontrini' }; vista = vistaScontrino(ctx, r.id); break;
     case 'prodotti': titolo = 'Prodotti'; vista = vistaProdotti(ctx); break;
     case 'aggiungi': titolo = 'Aggiungi'; vista = vistaAggiungi(ctx); break;
-    case 'impostazioni': titolo = 'Impostazioni'; vista = vistaImpostazioni(ctx); break;
+    // le Impostazioni sono questa pagina: niente ingranaggio, la freccia torna indietro
+    case 'impostazioni': titolo = 'Impostazioni'; opzioni = { indietro: '#/', ingranaggio: false }; vista = vistaImpostazioni(ctx); break;
     default: titolo = 'Spesa'; vista = vistaRiepilogo(ctx);
   }
   const stessa = app.rottaPrecedente === location.hash;
+  if (!stessa) ricordaDaDove();
   const y = window.scrollY;
   const attivo = document.activeElement?.id;
-  el.replaceChildren(testata(titolo, ctx), h('main', { id: 'contenuto' }, vista), barraPagine(r.pagina, ctx));
+  app.testata = { titolo, opzioni };
+  el.replaceChildren(testata(titolo, opzioni), h('main', { id: 'contenuto' }, vista), barraPagine(r.pagina, ctx));
   if (stessa) {
     window.scrollTo(0, y);
     if (attivo) document.getElementById(attivo)?.focus({ preventScroll: true });
@@ -225,8 +286,7 @@ function avvisoScadenza(config) {
 function disegnaDaEvento() {
   const attivo = document.activeElement;
   if (attivo && radice().contains(attivo) && attivo.matches('input, textarea, select')) {
-    const vecchia = radice().querySelector('header.testata');
-    if (vecchia) vecchia.replaceWith(testata(vecchia.querySelector('h1')?.textContent || 'Spesa', null));
+    rifaiTestata();
     if (!app.rinviato) {
       app.rinviato = true;
       attivo.addEventListener('blur', () => { app.rinviato = false; setTimeout(disegna, 0); }, { once: true });
@@ -243,8 +303,13 @@ async function avviaArchivio(config) {
     if (ev.tipo === 'salvataggio') {
       // comincia il salvataggio: i dati sono gli stessi, cambia solo la scritta in alto
       app.stato = 'salvataggio';
-      const vecchia = radice().querySelector('header.testata');
-      if (vecchia) { vecchia.replaceWith(testata(vecchia.querySelector('h1')?.textContent || 'Spesa', null)); return; }
+      if (rifaiTestata()) return;
+    }
+    if (ev.tipo === 'salvato') {
+      // "Salvato" si legge per qualche secondo, poi resta solo l'icona (cambia solo la testata)
+      app.salvatoAlle = Date.now();
+      clearTimeout(app.timerSalvato);
+      app.timerSalvato = setTimeout(() => { if (app.stato === 'pronto') rifaiTestata(); }, QUIETE + 100);
     }
     if (ev.tipo === 'salvato' || ev.tipo === 'aggiornato') app.stato = 'pronto';
     if (ev.tipo === 'errore') {

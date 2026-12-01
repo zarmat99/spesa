@@ -8,7 +8,7 @@ import { selettorePeriodo, opzioniChi, nomePeriodo, vuoto } from './comuni.js';
 
 export function vistaTipica(ctx) {
   const { dati, ui } = ctx;
-  if (!dati.scontrini.length) return h('div', { class: 'vista' }, vuoto('Ancora nessuno scontrino', 'La spesa tipica si vede dopo qualche scontrino.'));
+  if (!dati.scontrini.length) return h('div', { class: 'vista' }, vuoto('Ancora nessuno scontrino', 'La spesa tipica si vede dopo qualche scontrino.', null, 'tipica'));
   const filtro = ui.periodo === 'tutto' ? {} : { mese: ui.periodo };
   const conti = calcola(dati, filtro);
   const chi = ui.tipicaChi;
@@ -22,7 +22,7 @@ export function vistaTipica(ctx) {
   }));
 
   if (!t.righe.length) {
-    return h('div', { class: 'vista' }, intestazione, selettorePeriodo(ctx), vuoto('Niente in questo periodo', chi === 'diviso' ? 'Nessun prodotto diviso.' : `Nessun prodotto di ${nome}.`));
+    return h('div', { class: 'vista' }, intestazione, selettorePeriodo(ctx), vuoto('Niente in questo periodo', chi === 'diviso' ? 'Nessun prodotto diviso.' : `Nessun prodotto di ${nome}.`, null, 'tipica'));
   }
 
   const frase = chi === 'diviso' ? 'In comune' : nome;
@@ -46,8 +46,9 @@ export function vistaTipica(ctx) {
 
   const categorie = t.perCategoria.map((x) => ({ etichetta: x.categoria, totale: x.cents, parti: [{ chi, cents: x.cents, nome: x.categoria }] }));
 
+  // una piega con la sua freccia (disegnata dal CSS); il numero in grigio
   const tutti = h('details', { class: 'scheda tutti' },
-    h('summary', {}, `Tutti i prodotti (${t.righe.length})`),
+    h('summary', {}, h('span', {}, 'Tutti i prodotti ', h('span', { class: 'conta' }, `(${t.righe.length})`))),
     h('ul', { class: 'lista' }, t.righe.map(rigaProdotto)));
 
   return h('div', { class: 'vista' },

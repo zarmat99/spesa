@@ -1,13 +1,14 @@
 // Prodotti: un elenco solo con tutto. I prodotti del sito Lidl (prezzi, sconti, Lidl Plus, date in negozio)
 // e quelli dei vostri scontrini; se un vostro prodotto è anche sul sito Lidl, è una riga sola.
-// Su ogni riga M, ½ o C: per i vostri prodotti è la regola di sempre, per gli altri vale quando li comprerete.
+// Su ogni riga la scelta breve (le due iniziali e ½): per i vostri prodotti è la regola di sempre, per gli altri
+// vale quando li comprerete. Le iniziali vengono dai nomi (inizialiDi), mai scritte a mano.
 // Testi e indirizzi del sito Lidl vengono da fuori: entrano sempre come testo (h() non interpreta mai HTML).
 
 import { h, scelta, apriFoglio, messaggio, icona, bottone } from '../dom.js';
 import { nomeLeggibile } from '../modello.js';
 import { formatEuro, cent } from '../util.js';
 import * as O from '../offerte.js';
-import { opzioniChi, vuoto, nostriProdotti } from './comuni.js';
+import { opzioniChi, vuoto, nostriProdotti, inizialiDi } from './comuni.js';
 
 const SITO = /^https:\/\/www\.lidl\.it\//;
 // foto: dal sito Lidl, oppure (per i vostri prodotti) dal negozio Lidl su Everli
@@ -15,6 +16,12 @@ const FOTO_OK = /^https:\/\/(www\.lidl\.it|d2f5fuie6vdmie\.cloudfront\.net)\//;
 const euro = (x) => formatEuro(cent(x));
 /** "1 kg = 7,23 €" non va mai a capo nel mezzo; "400 g" nemmeno. */
 const unito = (t) => (t ? t.replace(/ = /g, ' = ').replace(/(\d) (?=[^\d\s])/g, '$1 ') : t);
+/**
+ * Dentro ogni data gli spazi non vanno a capo: "gio 3 dic" resta intera ("Da gio 3 dic a dom 6 dic").
+ * Si fa qui, al momento del disegno: i testi di offerte.js (giornoBreve) restano quelli di sempre.
+ */
+const DATA = /\b(lun|mar|mer|gio|ven|sab|dom) (\d{1,2}) (gen|feb|mar|apr|mag|giu|lug|ago|set|ott|nov|dic)\b/g;
+const dateUnite = (t) => (t ? t.replace(DATA, '$1 $2 $3') : t);
 
 /** Le righe dell'elenco (prodotti Lidl e vostri), calcolate dai dati di adesso. */
 function righeDi(ctx, ora = new Date()) {
@@ -79,7 +86,10 @@ export function foto(url, classe, grande = false, segnaposto = 'etichetta') {
   return scatola;
 }
 
-/** Colonna del prezzo: prezzo in evidenza, prezzo di prima e sconto; Lidl Plus quando c'è. */
+/**
+ * Colonna del prezzo: prezzo in evidenza, prezzo di prima e sconto; Lidl Plus quando c'è.
+ * Nelle righe lo sconto si appoggia sull'angolo della foto (lo fa il CSS); nel foglio resta accanto al prezzo di prima.
+ */
 export function colonnaPrezzo(p) {
   if (p.fuori) {
     // visto sul sito nelle settimane passate: il prezzo di riferimento, smorzato
@@ -105,31 +115,35 @@ const volte = (n) => (n.volte === 1 ? '1 volta' : `${n.volte} volte`);
 // le righe riusate tra un disegno e l'altro usano sempre il contesto e l'ora di adesso
 let ctxAttuale = null;
 const attuale = (ctx) => ctxAttuale || ctx;
-/** Il contesto dell'ultimo disegno. */
-function usaContesto(ctx) { ctxAttuale = ctx; }
 
-/** Una riga dell'elenco: foto, nome, dettagli, quando è in negozio, prezzo e M ½ C. */
+/**
+ * Una riga dell'elenco, in due fasce: sopra foto, nome, dettagli (marca · confezione · prezzo al kg) e prezzo;
+ * sotto, a sinistra quando è in negozio e se lo comprate, a destra la scelta breve, sempre nella stessa colonna.
+ * La scelta sta sopra al pulsante della riga (fratelli, non annidati): un tocco su una sola delle due.
+ */
 function rigaProdotto(ctx, r, ora) {
   const p = r.lidl, n = r.nostro;
-  const dettagli = p ? [p.confezione, p.unitario].filter(Boolean).map(unito).join(' · ') : `${volte(n)} · ${formatEuro(n.cents)}`;
-  let nota = null;
-  if (p && n) nota = `Lo comprate · ${volte(n)}`;
-  else if (r.simile) nota = `Simile a ${r.simile.nome}`;
+  const dettagli = p ? [p.marca, p.confezione, p.unitario].filter(Boolean).map(unito).join(' · ') : '';
+  // un vostro prodotto che sul sito non c'è: quante volte e quanto, qui sotto (non c'è un prezzo del sito)
+  const comprate = n ? (p ? `Lo comprate · ${volte(n)}` : `Lo comprate · ${volte(n)} · ${formatEuro(n.cents)}`) : null;
   const apri = h('button', { type: 'button', class: 'riga-apri', onClick: () => apriRiga(attuale(ctx), r, new Date()) },
     foto(fotoDi(ctx, r), 'lidl-foto', false, p ? 'etichetta' : 'tipica'),
     h('span', { class: 'lidl-testo' },
-      p?.marca ? h('span', { class: 'lidl-marca' }, p.marca) : null,
-      h('span', { class: 'lidl-nome' }, nomeRiga(r), r.nuovo ? h('span', { class: 'etichetta-nuovo' }, 'da assegnare') : null),
-      dettagli ? h('span', { class: 'nota' }, dettagli) : null,
-      p ? h('span', { class: `nota lidl-quando${O.stato(p, ora) === 'presto' ? ' presto' : ''}` }, O.quando(p, ora)) : null,
-      nota ? h('span', { class: 'lidl-vostro' }, nota) : null));
-  return h('li', { class: `riga-prodotto${r.nuovo ? ' nuovo' : ''}`, dataset: { chiave: r.chiave } },
-    apri,
+      h('span', { class: 'lidl-nome' }, nomeRiga(r)),
+      dettagli ? h('span', { class: 'nota' }, dettagli) : null),
     p ? colonnaPrezzo(p) : null,
-    scelta({
-      opzioni: opzioniChi(ctx, { brevi: true }), valore: r.chi, etichetta: `Di chi è ${nomeRiga(r)}`, piccola: true,
-      onCambia: (chi) => salvaChi(attuale(ctx), r, chi),
-    }));
+    h('span', { class: 'lidl-info' },
+      p ? h('span', { class: `lidl-quando${O.stato(p, ora) === 'presto' ? ' presto' : ''}` }, dateUnite(O.quando(p, ora))) : null,
+      comprate ? h('span', { class: 'lidl-vostro' }, comprate) : null,
+      !n && r.simile ? h('span', {}, `Simile a ${r.simile.nome}`) : null,
+      r.nuovo ? h('span', {}, h('span', { class: 'etichetta-nuovo' }, 'da assegnare')) : null));
+  const sceltaChi = scelta({
+    opzioni: opzioniChi(ctx, { brevi: true }), valore: r.chi, etichetta: `Di chi è ${nomeRiga(r)}`, piccola: true,
+    onCambia: (chi) => salvaChi(attuale(ctx), r, chi),
+  });
+  // un vostro prodotto nuovo, ancora senza scelta: tratteggio color attenzione
+  if (r.nuovo) sceltaChi.classList.add('da-scegliere');
+  return h('li', { class: `riga-prodotto${r.nuovo ? ' nuovo' : ''}`, dataset: { chiave: r.chiave } }, apri, sceltaChi);
 }
 
 // ---------- dettaglio ----------
@@ -138,9 +152,10 @@ export function apriRiga(ctx, r, ora = new Date()) {
   if (!r.lidl) { modificaProdotto(ctx, r); return; }
   const p = r.lidl, n = r.nostro;
   const passato = O.stato(p, ora) === 'passato';
+  const quando = dateUnite(O.quando(p, ora));
   const righe = [];
   const riga = (etichetta, ...valore) => righe.push(h('dt', {}, etichetta), h('dd', {}, ...valore));
-  if (passato) riga('Sul sito Lidl', `${O.quando(p, ora).replace(/^Sul sito /, '')}${p.dal && p.al ? ` (in negozio dal ${O.giornoBreve(p.dal)} al ${O.giornoBreve(p.al)})` : ''}`);
+  if (passato) riga('Sul sito Lidl', dateUnite(`${O.quando(p, ora).replace(/^Sul sito /, '')}${p.dal && p.al ? ` (in negozio dal ${O.giornoBreve(p.dal)} al ${O.giornoBreve(p.al)})` : ''}`));
   if (p.prezzo) {
     riga(passato ? 'Prezzo allora' : 'Prezzo', h('strong', {}, `${p.prezzo.da ? 'da ' : ''}${euro(p.prezzo.euro)}`),
       p.prezzo.prima ? ` · ${p.prezzo.consigliato ? 'consigliato' : 'prima'} ${euro(p.prezzo.prima)}` : '',
@@ -154,7 +169,7 @@ export function apriRiga(ctx, r, ora = new Date()) {
   if (!p.prezzo && !p.lidlPlus) riga('Prezzo', 'non indicato sul sito: lo trovi in negozio');
   if (p.confezione) riga('Confezione', unito(p.confezione));
   if (p.unitario) riga('Prezzo al kg/l', unito(p.unitario));
-  if (!passato) riga('In negozio', O.quando(p, ora));
+  if (!passato) riga('In negozio', quando);
   riga('Categoria', r.categoria);
   if (p.campagne?.length) riga('Nel volantino', p.campagne.join(', '));
   if (n) riga('Lo comprate', `${n.nome} (${volte(n)}, ${formatEuro(n.cents)})`);
@@ -163,9 +178,14 @@ export function apriRiga(ctx, r, ora = new Date()) {
   apriFoglio({
     titolo: p.nome,
     classe: 'foglio-lidl',
+    // in alto la foto con accanto marca, prezzo e quando; poi di chi è, i dati, i punti e le azioni
     contenuto: (chiudi) => h('div', { class: 'lidl-dettaglio' },
-      foto(fotoDi(ctx, r), 'lidl-foto grande', true),
-      p.marca ? h('p', { class: 'nota' }, p.marca) : null,
+      h('div', { class: 'lidl-testa' },
+        foto(fotoDi(ctx, r), 'lidl-foto grande', true),
+        h('div', { class: 'lidl-testo' },
+          p.marca ? h('span', { class: 'lidl-marca' }, p.marca) : null,
+          colonnaPrezzo(p),
+          h('span', { class: 'nota' }, quando))),
       passato ? h('p', { class: 'nota' }, 'Adesso non è sul sito Lidl: prezzo e date sono quelli dell\'ultima volta. In negozio vale il cartellino.') : null,
       h('div', { class: 'scelte-foglio' },
         h('h3', {}, 'Di chi è'),
@@ -214,8 +234,9 @@ function modificaProdotto(ctx, r) {
       },
       pezzoFoto,
       h('p', { class: 'nota' }, `Sullo scontrino: ${n.chiave} · ${volte(n)} · ${formatEuro(n.cents)}`),
-      h('h3', {}, 'Di chi è'),
-      scelta({ opzioni: opzioniChi(ctx), valore: ctx.dati.regole[n.chiave] || null, etichetta: 'Di chi è', onCambia: (chi) => { ctx.modifica('regola', { nome: n.chiave, chi }); chiudi(); } }),
+      h('div', { class: 'scelte-foglio' },
+        h('h3', {}, 'Di chi è'),
+        scelta({ opzioni: opzioniChi(ctx), valore: ctx.dati.regole[n.chiave] || null, etichetta: 'Di chi è', onCambia: (chi) => { ctx.modifica('regola', { nome: n.chiave, chi }); chiudi(); } })),
       h('label', { for: 'prodotto-nome' }, 'Nome'), nome,
       h('label', { for: 'prodotto-categoria' }, 'Categoria'), categoria,
       h('div', { class: 'azioni' }, h('button', { type: 'submit', class: 'bottone primario' }, 'Salva')));
@@ -225,7 +246,7 @@ function modificaProdotto(ctx, r) {
 
 // ---------- righe riusate ----------
 
-// Con più di 600 righe, ridisegnarle tutte a ogni tocco su M ½ C sarebbe lento sul telefono:
+// Con più di 600 righe, ridisegnarle tutte a ogni tocco sulla scelta sarebbe lento sul telefono:
 // una riga che non è cambiata (stessa firma) si riusa così com'è, con la sua foto già scaricata.
 const righeFatte = new Map(); // chiave -> { firma, el }
 
@@ -254,13 +275,16 @@ function rigaRiusata(ctx, r, ora) {
 
 // ---------- la pagina ----------
 
+/** "Tutti 632": il numero in grigio, a parte. */
+const conNumero = (testo, n) => [`${testo} `, h('span', { class: 'conta' }, String(n))];
+
 export function vistaProdotti(ctx) {
   const { ui, dati } = ctx;
   const ora = new Date();
   ctxAttuale = ctx;
   osservaFoto();
   const righe = righeDi(ctx, ora);
-  if (!righe.length) return h('div', { class: 'vista' }, vuoto('Ancora nessun prodotto', 'I prodotti compaiono quando aggiungi uno scontrino.'));
+  if (!righe.length) return h('div', { class: 'vista' }, vuoto('Ancora nessun prodotto', 'I prodotti compaiono quando aggiungi uno scontrino.', null, 'prodotti'));
   ui.prodottiFiltro ??= 'tutti';
   ui.prodottiCerca ??= '';
   ui.prodottiCategoria ??= '';
@@ -283,27 +307,26 @@ export function vistaProdotti(ctx) {
 
   const filtrate = O.filtraRighe(righe, { filtro: ui.prodottiFiltro, categoria: ui.prodottiCategoria, cerca: ui.prodottiCerca, soloSconti: ui.prodottiSconti });
   const sezioni = O.sezioniPerCategoria(filtrate, ora);
+  const ini = inizialiDi(ctx);
 
+  // la ricerca: la lente, il campo e (solo se c'è testo) "Cancella la ricerca", che rimette il fuoco nel campo
+  const cancella = h('button', {
+    type: 'button', class: 'bottone-icona', 'aria-label': 'Cancella la ricerca', hidden: !ui.prodottiCerca,
+    onClick: () => {
+      clearTimeout(campo.attesa);
+      ui.prodottiCerca = '';
+      ctx.ridisegna();
+      document.getElementById('cerca-prodotti')?.focus();
+    },
+  }, icona('chiudi'));
   const campo = h('input', {
     id: 'cerca-prodotti', type: 'search', placeholder: 'Cerca un prodotto', value: ui.prodottiCerca, autocomplete: 'off', 'aria-label': 'Cerca un prodotto',
     onInput: (e) => {
       ui.prodottiCerca = e.target.value;
+      cancella.hidden = !e.target.value;
       clearTimeout(campo.attesa);
       campo.attesa = setTimeout(() => ctx.ridisegna(), 200);
     },
-  });
-
-  const filtri = scelta({
-    opzioni: [
-      { valore: 'tutti', testo: `Tutti ${conta.tutti}` },
-      ...(conta.nessuno ? [{ valore: 'nessuno', testo: `Da assegnare ${conta.nessuno}`, classe: 'chi-nessuno' }] : []),
-      { valore: 'comprati', testo: `Comprati ${conta.comprati}` },
-      { valore: 'lui', testo: `${ctx.nome('lui')} ${conta.lui}`, pallino: 'lui' },
-      { valore: 'diviso', testo: `Diviso ${conta.diviso}`, pallino: 'diviso' },
-      { valore: 'lei', testo: `${ctx.nome('lei')} ${conta.lei}`, pallino: 'lei' },
-    ],
-    valore: ui.prodottiFiltro, etichetta: 'Mostra',
-    onCambia: (v) => { ui.prodottiFiltro = v; ctx.ridisegna(); },
   });
 
   const sceltaCategoria = h('select', {
@@ -313,10 +336,32 @@ export function vistaProdotti(ctx) {
   h('option', { value: '', selected: !ui.prodottiCategoria }, 'Tutte le categorie'),
   categorie.map((c) => h('option', { value: c, selected: c === ui.prodottiCategoria }, `${c} (${perCategoria.get(c)})`)));
 
+  // "In sconto" si somma agli altri filtri: un interruttore in testa alla riga dei filtri
   const soloSconti = conta.sconti ? h('button', {
     type: 'button', class: `filtro-sconti${ui.prodottiSconti ? ' attivo' : ''}`, 'aria-pressed': ui.prodottiSconti ? 'true' : 'false',
     onClick: () => { ui.prodottiSconti = !ui.prodottiSconti; ctx.ridisegna(); },
-  }, icona('etichetta'), h('span', {}, `In sconto ${conta.sconti}`)) : null;
+  }, icona('percento'), h('span', {}, 'In sconto ', h('span', { class: 'conta' }, String(conta.sconti)))) : null;
+
+  const filtri = scelta({
+    opzioni: [
+      { valore: 'tutti', testo: conNumero('Tutti', conta.tutti) },
+      ...(conta.nessuno ? [{ valore: 'nessuno', testo: conNumero('Da assegnare', conta.nessuno), classe: 'chi-nessuno' }] : []),
+      { valore: 'comprati', testo: conNumero('Comprati', conta.comprati) },
+      { valore: 'lui', testo: conNumero(ctx.nome('lui'), conta.lui), pallino: 'lui', classe: 'chi-lui' },
+      { valore: 'diviso', testo: conNumero('Diviso', conta.diviso), pallino: 'diviso', classe: 'chi-diviso' },
+      { valore: 'lei', testo: conNumero(ctx.nome('lei'), conta.lei), pallino: 'lei', classe: 'chi-lei' },
+    ],
+    valore: ui.prodottiFiltro, etichetta: 'Mostra',
+    onCambia: (v) => { ui.prodottiFiltro = v; ctx.ridisegna(); },
+  });
+
+  // da dove vengono i prodotti: una riga che si apre (resta aperta se la si apre)
+  const fonte = dati.lidl?.aggiornato ? h('details', {
+    class: 'lidl-fonte', open: Boolean(ui.prodottiFonte),
+    onToggle: (e) => { ui.prodottiFonte = e.currentTarget.open; },
+  },
+  h('summary', {}, icona('info'), h('span', {}, `Da lidl.it, aggiornato ${dateUnite(O.quandoAggiornato(dati.lidl.aggiornato, ora))}`)),
+  h('p', {}, `Le offerte di questi giorni, una parte dell'assortimento fisso e la spesa vista sul sito nelle settimane passate, non tutto il negozio. I vostri prodotti ci sono sempre. ${ini.lui}, ½ o ${ini.lei} valgono anche per quello che non avete ancora comprato.`)) : null;
 
   // tutte le righe, sezione per sezione; quelle non cambiate si riusano
   const viste = new Set(righe.map((r) => r.chiave));
@@ -327,14 +372,12 @@ export function vistaProdotti(ctx) {
 
   const nuovi = conta.nessuno && !['lui', 'lei', 'diviso'].includes(ui.prodottiFiltro);
   return h('div', { class: 'vista' },
-    dati.lidl?.aggiornato
-      ? h('p', { class: 'nota fuori lidl-fonte' }, `Dal sito lidl.it, aggiornato ${O.quandoAggiornato(dati.lidl.aggiornato, ora)}: le offerte di questi giorni, una parte dell'assortimento fisso e la spesa vista sul sito nelle settimane passate, non tutto il negozio. I vostri prodotti ci sono sempre. M, ½ o C valgono anche per quello che non avete ancora comprato.`)
-      : null,
-    h('div', { class: 'barra-cerca' }, icona('prodotti'), campo),
-    h('div', { class: 'filtri' }, filtri),
-    h('div', { class: `lidl-filtri${soloSconti ? '' : ' senza-sconti'}` }, sceltaCategoria, soloSconti),
-    nuovi ? h('p', { class: 'nota fuori' }, `${conta.nessuno === 1 ? 'Un prodotto da assegnare' : `${conta.nessuno} prodotti da assegnare`}: tocca ${ctx.nome('lui').slice(0, 1)}, ½ o ${ctx.nome('lei').slice(0, 1)}. Vale per tutti gli scontrini.`) : null,
+    h('div', { class: 'barra-cerca' }, icona('cerca'), campo, cancella),
+    sceltaCategoria,
+    h('div', { class: 'filtri' }, soloSconti, filtri),
+    fonte,
+    nuovi ? h('p', { class: 'nota fuori' }, `${conta.nessuno === 1 ? 'Un prodotto da assegnare' : `${conta.nessuno} prodotti da assegnare`}: tocca ${ini.lui}, ½ o ${ini.lei}. Vale per tutti gli scontrini.`) : null,
     ...(sezioni.length ? sezioni.map(sezione) : [vuoto('Nessun prodotto', ui.prodottiCerca.trim() && dati.lidl
       ? 'Non l\'avete mai comprato e non è ancora passato dal sito Lidl, che pubblica solo le offerte di questi giorni e una parte dell\'assortimento fisso. La spesa che compare sul sito poi resta qui.'
-      : 'Prova un\'altra parola o togli un filtro.')]));
+      : 'Prova un\'altra parola o togli un filtro.', null, 'cerca')]));
 }

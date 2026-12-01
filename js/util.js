@@ -118,6 +118,18 @@ export function ordinaPer(lista, chiave, decrescente = false) {
   });
 }
 
+/**
+ * Le iniziali delle due persone, per la scelta breve delle righe (iniziale, ½, iniziale) e per le frasi che la spiegano.
+ * Vengono sempre dai nomi: la prima lettera, maiuscola; se i due nomi cominciano con la stessa lettera, le prime due.
+ */
+export function iniziali(nomeLui, nomeLei) {
+  const lettere = (n) => [...String(n ?? '').trim()];
+  const prima = (n) => (lettere(n)[0] || '').toUpperCase();
+  const uguali = prima(nomeLui) === prima(nomeLei);
+  const di = (n) => prima(n) + (uguali ? lettere(n).slice(1, 2).join('') : '');
+  return { lui: di(nomeLui), lei: di(nomeLei) };
+}
+
 /** Chiave casuale breve (per id temporanei). */
 export function idCasuale() {
   return Math.random().toString(36).slice(2, 10);

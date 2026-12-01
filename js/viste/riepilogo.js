@@ -1,10 +1,11 @@
-// Pagina principale: quanto si è speso, di chi è, chi deve a chi, e chi ha pagato le ultime spese.
+// Pagina principale: quanto si è speso e di chi è (con il periodo, che vale solo lì), chi deve a chi,
+// e le ultime spese con chi ha pagato.
 
 import { h, bottone, apriFoglio, messaggio, sezione, icona, pallino } from '../dom.js';
-import { calcola, daFare, saldoComplessivo, analizzaScontrino, chiPagamento, scontriniPareggiati } from '../modello.js';
+import { calcola, daFare, saldoComplessivo, scontriniPareggiati } from '../modello.js';
 import { barraParti, legenda } from '../grafici.js';
-import { formatEuro, formatGiorno, formatOra, leggiImporto, euro, idCasuale, cent } from '../util.js';
-import { selettorePeriodo, nomePeriodo, vuoto, apriNotaPareggio, pareggioBreve, statoSpesa } from './comuni.js';
+import { formatEuro, leggiImporto, euro, idCasuale, cent } from '../util.js';
+import { selettorePeriodo, nomePeriodo, vuoto, apriNotaPareggio, pareggioBreve, rigaSpesa, etichettaChi } from './comuni.js';
 
 const ULTIME = 5;
 
@@ -18,34 +19,29 @@ export function vistaRiepilogo(ctx) {
   const filtro = ui.periodo === 'tutto' ? {} : { mese: ui.periodo };
   const conti = calcola(dati, filtro);
   return h('div', { class: 'vista' },
-    selettorePeriodo(ctx),
     schedaDaSistemare(ctx),
-    schedaTotale(ctx, conti),
-    schedaPersone(ctx, conti),
+    schedaSpesa(ctx, conti),
     schedaSaldo(ctx),
     schedaUltimeSpese(ctx));
 }
 
 // ---------- da sistemare ----------
 
+// chi ha pagato non si chiede mai (lo dice finanze): restano solo i prodotti da assegnare
 function schedaDaSistemare(ctx) {
-  const df = daFare(ctx.dati);
-  if (!df.quanti) return null;
-  const voci = [];
-  // chi ha pagato non si chiede mai (lo dice finanze): restano solo i prodotti da assegnare
-  if (df.prodotti.length) {
-    const n = df.prodotti.length;
-    voci.push(h('div', { class: 'da-sistemare-voce riga' },
+  const n = daFare(ctx.dati).prodotti.length;
+  if (!n) return null;
+  return h('section', { class: 'da-sistemare', 'aria-label': 'Da sistemare' },
+    h('h2', { class: 'titolo-scheda' }, icona('avviso'), 'Da sistemare'),
+    h('div', { class: 'da-sistemare-voce' },
       h('p', {}, h('strong', {}, n === 1 ? '1 prodotto nuovo' : `${n} prodotti nuovi`), ' da assegnare.'),
       bottone('Assegna', () => { ctx.ui.prodottiFiltro = 'nessuno'; ctx.vai('#/prodotti'); }, { tipo: 'primario' })));
-  }
-  return h('section', { class: 'scheda da-sistemare', 'aria-label': 'Da sistemare' },
-    h('h2', { class: 'titolo-scheda' }, icona('avviso'), 'Da sistemare'), ...voci);
 }
 
-// ---------- totale ----------
+// ---------- la spesa: quanto, di chi, la parte di ciascuno ----------
 
-function schedaTotale(ctx, c) {
+// Il periodo sta qui dentro perché vale solo qui: "Chi deve a chi" e "Ultime spese" valgono su tutto.
+function schedaSpesa(ctx, c) {
   const { tot } = c;
   const media = c.spese ? tot.totale / c.spese : 0;
   const parti = [
@@ -54,7 +50,8 @@ function schedaTotale(ctx, c) {
     { chi: 'lei', cents: tot.proprio.lei, nome: ctx.nome('lei') },
     { chi: 'nessuno', cents: tot.nessuno, nome: 'Da assegnare' },
   ];
-  return h('section', { class: 'scheda' },
+  return h('section', { class: 'scheda spesa' },
+    selettorePeriodo(ctx),
     h('p', { class: 'etichetta' }, `Spesa ${nomePeriodo(ctx)}`),
     h('p', { class: 'cifra-eroe' }, formatEuro(tot.totale)),
     h('p', { class: 'sotto' }, `${c.spese === 1 ? '1 spesa' : `${c.spese} spese`}${c.spese > 1 ? ` · in media ${formatEuro(media)} a spesa` : ''}`),
@@ -64,21 +61,25 @@ function schedaTotale(ctx, c) {
       { chi: 'diviso', nome: 'Diviso', valore: formatEuro(tot.diviso), nota: tot.diviso ? `${formatEuro(tot.diviso / 2)} a testa` : null },
       { chi: 'lei', nome: `Solo di ${ctx.nome('lei')}`, valore: formatEuro(tot.proprio.lei) },
       ...(tot.nessuno ? [{ chi: 'nessuno', nome: 'Da assegnare', valore: formatEuro(tot.nessuno) }] : []),
-    ]));
+    ]),
+    partiDiCiascuno(ctx, c));
 }
 
-// ---------- la parte di ciascuno ----------
-
-function schedaPersone(ctx, c) {
+// La parte di ciascuno, nella stessa scheda: il "suo + metà del diviso" si legge già nella legenda e nella nota.
+function partiDiCiascuno(ctx, c) {
   const { tot } = c;
   const base = tot.parte.lui + tot.parte.lei;
-  const tessera = (chi) => h('div', { class: `tessera chi-${chi}` },
-    h('p', { class: 'etichetta' }, h('span', { class: `pallino ${chi}`, 'aria-hidden': 'true' }), ctx.nome(chi)),
-    h('p', { class: 'cifra' }, formatEuro(tot.parte[chi])),
-    h('p', { class: 'sotto' }, base ? `${Math.round((100 * tot.parte[chi]) / base)}% della spesa` : ''),
-    h('p', { class: 'nota' }, `${formatEuro(tot.proprio[chi])} suoi + ${formatEuro(tot.diviso / 2)} del diviso`),
-    c.spese > 1 ? h('p', { class: 'nota' }, `${formatEuro(tot.parte[chi] / c.spese)} a spesa`) : null);
-  return sezione('La parte di ciascuno', h('div', { class: 'tessere' }, tessera('lui'), tessera('lei')));
+  const voce = (chi) => {
+    const pct = base ? Math.round((100 * tot.parte[chi]) / base) : null;
+    return h('div', { class: 'ciascuno-voce' },
+      h('p', { class: 'etichetta' }, pallino(chi), ctx.nome(chi)),
+      h('p', { class: 'cifra' }, formatEuro(tot.parte[chi])),
+      pct == null ? null : h('p', { class: 'nota' }, c.spese > 1 ? `${pct}% · ${formatEuro(tot.parte[chi] / c.spese)} a spesa` : `${pct}% della spesa`));
+  };
+  return h('div', { class: 'ciascuno' },
+    h('h3', { class: 'titolo-blocco' }, 'La parte di ciascuno'),
+    voce('lui'), voce('lei'),
+    h('p', { class: 'nota spiega' }, 'La parte di ciascuno è quello che è solo suo più metà del diviso.'));
 }
 
 // ---------- chi deve a chi ----------
@@ -86,27 +87,20 @@ function schedaPersone(ctx, c) {
 // Dopo un pareggio i conti ripartono da zero: contano solo le spese venute dopo (e quello che allora è rimasto da dare).
 function schedaSaldo(ctx) {
   const s = saldoComplessivo(ctx.dati);
-  const m = ctx.nome('lui'), l = ctx.nome('lei');
   const aperte = s.aperti.length;
-  const riportato = Math.abs(s.riportato) >= 1
-    ? h('div', {}, h('dt', {}, s.riportato > 0 ? `${l} doveva ancora a ${m}` : `${m} doveva ancora a ${l}`), h('dd', {}, formatEuro(Math.abs(s.riportato))))
-    : null;
-  const righePagato = aperte || riportato ? h('dl', { class: 'pagato' },
-    aperte ? h('div', {}, h('dt', {}, `${m} ha pagato`), h('dd', {}, formatEuro(s.pagato.lui)), h('dt', {}, 'la sua parte'), h('dd', {}, formatEuro(s.parte.lui))) : null,
-    aperte ? h('div', {}, h('dt', {}, `${l} ha pagato`), h('dd', {}, formatEuro(s.pagato.lei)), h('dt', {}, 'la sua parte'), h('dd', {}, formatEuro(s.parte.lei))) : null,
-    riportato) : null;
 
   let corpo;
   if (s.completo) {
     const x = s.leiDeveALui;
     if (Math.abs(x) < 1) {
-      corpo = [h('p', { class: 'cifra-eroe piccola' }, 'Siete pari')];
+      corpo = [h('div', { class: 'pari' }, h('span', { class: 'pari-segno', 'aria-hidden': 'true' }, icona('ok')), h('p', { class: 'cifra-eroe piccola' }, 'Siete pari'))];
     } else {
       const [chiDeve, chiRiceve] = x > 0 ? ['lei', 'lui'] : ['lui', 'lei'];
       corpo = [
-        h('p', { class: 'etichetta' }, `${ctx.nome(chiDeve)} deve a ${ctx.nome(chiRiceve)}`),
+        // testo in linea (non flex): "X deve a Y" resta una frase sola, anche per chi la ascolta
+        h('p', { class: 'saldo-chi' }, pallino(chiDeve), `${ctx.nome(chiDeve)} deve a `, pallino(chiRiceve), ctx.nome(chiRiceve)),
         h('p', { class: 'cifra-eroe' }, formatEuro(Math.abs(x))),
-        bottone(`${ctx.nome(chiDeve)} ha restituito i soldi`, () => segnaRimborso(ctx, chiDeve, chiRiceve, Math.abs(x)), { tipo: 'secondario', icona: 'euro' }),
+        bottone(`${ctx.nome(chiDeve)} ha restituito i soldi`, () => segnaRimborso(ctx, chiDeve, chiRiceve, Math.abs(x)), { tipo: 'primario', icona: 'euro' }),
       ];
     }
   } else {
@@ -119,7 +113,29 @@ function schedaSaldo(ctx) {
   return h('section', { class: 'scheda saldo' },
     h('h2', { class: 'titolo-scheda' }, 'Chi deve a chi'),
     h('p', { class: 'nota' }, quali),
-    ...corpo, righePagato, ultimoPareggio(ctx, s.ultimoPareggio));
+    ...corpo, tabellaPagato(ctx, s), ultimoPareggio(ctx, s.ultimoPareggio));
+}
+
+/** Quanto ha pagato ciascuno e qual è la sua parte, sulle spese aperte; sotto, quello rimasto dall'ultimo pareggio. */
+function tabellaPagato(ctx, s) {
+  const aperte = s.aperti.length > 0;
+  const riportato = Math.abs(s.riportato) >= 1;
+  if (!aperte && !riportato) return null;
+  const m = ctx.nome('lui'), l = ctx.nome('lei');
+  const riga = (chi) => h('tr', {},
+    h('td', {}, etichettaChi(ctx, chi)),
+    h('td', {}, formatEuro(s.pagato[chi])),
+    h('td', {}, formatEuro(s.parte[chi])));
+  return h('table', { class: 'pagato' },
+    aperte ? h('thead', {}, h('tr', {},
+      h('th', { scope: 'col' }, h('span', { class: 'nascosto' }, 'Chi')),
+      h('th', { scope: 'col' }, 'Ha pagato'),
+      h('th', { scope: 'col' }, 'La sua parte'))) : null,
+    h('tbody', {},
+      aperte ? [riga('lui'), riga('lei')] : null,
+      riportato ? h('tr', { class: 'riportato' },
+        h('td', { colspan: '2' }, s.riportato > 0 ? `${l} doveva ancora a ${m}` : `${m} doveva ancora a ${l}`),
+        h('td', {}, formatEuro(Math.abs(s.riportato)))) : null));
 }
 
 /** L'ultimo pareggio con la sua nota (si tocca per scriverla o cambiarla); tutti i pareggi sono in Impostazioni. */
@@ -135,7 +151,7 @@ function ultimoPareggio(ctx, r) {
 
 function segnaRimborso(ctx, da, a, cents) {
   apriFoglio({
-    titolo: 'Pareggio',
+    titolo: 'Segna un pareggio',
     contenuto: (chiudi) => {
       const importo = h('input', { id: 'rimborso-importo', type: 'text', inputmode: 'decimal', value: (cents / 100).toFixed(2).replace('.', ','), autocomplete: 'off' });
       const oggi = new Date();
@@ -161,7 +177,8 @@ function segnaRimborso(ctx, da, a, cents) {
         },
       },
       h('p', {}, `${ctx.nome(da)} ha dato i soldi a ${ctx.nome(a)}, o avete pareggiato in un altro modo (scrivetelo nella nota). Il saldo riparte da qui.`),
-      h('label', { for: 'rimborso-importo' }, 'Importo (€)'), importo,
+      // l'euro sta dentro al campo, a destra
+      h('label', { for: 'rimborso-importo' }, 'Importo'), h('div', { class: 'campo-euro' }, importo),
       h('label', { for: 'rimborso-data' }, 'Quando'), data,
       h('label', { for: 'rimborso-nota' }, 'Nota (facoltativa)'), nota,
       h('div', { class: 'azioni' }, h('button', { type: 'submit', class: 'bottone primario' }, 'Segna')));
@@ -171,7 +188,8 @@ function segnaRimborso(ctx, da, a, cents) {
 
 // ---------- ultime spese, con chi ha pagato ----------
 
-// Sempre le più recenti, qualunque sia il periodo scelto in alto (come "Chi deve a chi", che vale su tutto).
+// Sempre le più recenti, qualunque sia il periodo scelto nella scheda della spesa (come "Chi deve a chi", che vale su tutto).
+// "Tutti gli scontrini" sta fuori dall'elenco: dentro ci sono solo le spese.
 function schedaUltimeSpese(ctx) {
   const ordinati = [...ctx.dati.scontrini].sort((a, b) => b.data.localeCompare(a.data) || b.id.localeCompare(a.id));
   const pareggiate = scontriniPareggiati(ctx.dati.rimborsi);
@@ -180,36 +198,4 @@ function schedaUltimeSpese(ctx) {
     ordinati.length > ULTIME
       ? h('div', { class: 'azioni fuori' }, h('a', { href: '#/scontrini', class: 'bottone secondario' }, `Tutti gli scontrini (${ordinati.length})`))
       : null);
-}
-
-function rigaSpesa(ctx, s, pareggiate) {
-  const { regole, metodi } = ctx.dati;
-  const a = analizzaScontrino(s, regole, metodi);
-  const paganti = pagantiDi(s, metodi);
-  const unoSolo = paganti.length === 1;
-  const stato = statoSpesa(s, pareggiate);
-  return h('li', {},
-    h('a', { href: `#/scontrino/${encodeURIComponent(s.id)}`, class: 'riga-scontrino riga-spesa' },
-      h('div', { class: 'riga-testa' },
-        h('span', { class: 'giorno' }, formatGiorno(s.data)),
-        h('span', { class: 'ora' }, formatOra(s.data)),
-        h('span', { class: 'importo' }, formatEuro(a.totale))),
-      h('div', { class: 'paganti' }, paganti.map((x) => h('p', { class: 'pagante' },
-        h('span', { class: `chip chi-${x.chi}` }, pallino(x.chi), ctx.nome(x.chi)),
-        h('span', { class: 'nota' }, unoSolo ? 'ha pagato' : formatEuro(x.cents))))),
-      h('div', { class: 'riga-piede' },
-        // una spesa invalidata non si divide: niente parti
-        s.invalidato ? null : h('span', {}, `Parte di ${ctx.nome('lui')} ${formatEuro(a.parte.lui)} · di ${ctx.nome('lei')} ${formatEuro(a.parte.lei)}`),
-        stato ? h('span', { class: 'stato-spesa' }, stato) : null,
-        a.nessuno > 0 ? h('span', { class: 'segnale' }, icona('avviso'), 'da sistemare') : null)));
-}
-
-/** Chi ha pagato uno scontrino: una voce per persona, con quanto. */
-function pagantiDi(s, metodi) {
-  const perChi = new Map();
-  for (const p of s.pagamenti) {
-    const chi = chiPagamento(p, metodi);
-    perChi.set(chi, (perChi.get(chi) || 0) + cent(p.importo));
-  }
-  return [...perChi.entries()].map(([chi, cents]) => ({ chi, cents })).sort((a, b) => b.cents - a.cents);
 }

@@ -58,7 +58,8 @@ export function preparaTooltip() {
 
 /**
  * parti: [{ chi, cents, nome }] in qualsiasi ordine (si dispongono Lui, Diviso, Lei).
- * alta: barra da 28px con le percentuali dentro; altrimenti sottile da 8px senza testo.
+ * alta: barra da 28px con le percentuali dentro, solo dove ci stanno (quota ≥ 13 %) e mai nel "da assegnare",
+ * che è un tratteggio; altrimenti sottile da 8px senza testo. Sotto c'è sempre la legenda con i numeri.
  */
 export function barraParti(parti, { alta = false, descrizione = '' } = {}) {
   const valide = parti.filter((p) => p.cents > 0).sort((a, b) => ORDINE.indexOf(a.chi) - ORDINE.indexOf(b.chi));
@@ -76,7 +77,7 @@ export function barraParti(parti, { alta = false, descrizione = '' } = {}) {
       class: `parte ${p.chi}`,
       style: { flexGrow: String(p.cents) },
       dataset: { tip: `${p.nome}\n${formatEuro(p.cents)} · ${pct}%` },
-    }, alta && quota >= 0.13 ? h('span', {}, `${pct}%`) : null));
+    }, alta && quota >= 0.13 && p.chi !== 'nessuno' ? h('span', {}, `${pct}%`) : null));
   }
   return barra;
 }
@@ -95,15 +96,27 @@ export function legenda(voci, { inRiga = false } = {}) {
 /**
  * righe: [{ etichetta, parti: [{ chi, cents, nome }], totale, nota? }]
  * Le barre partono tutte da sinistra e si confrontano con la più lunga.
- * Toccando una riga si aprono gli importi di ogni parte (la "tabella").
+ * Con più parti, toccando una riga si aprono gli importi di ognuna (la "tabella"). Con una parte sola
+ * (Spesa tipica: una persona) il dettaglio ripeterebbe il totale: la riga non si tocca.
  */
 export function barreOrizzontali(righe, { descrizione = '' } = {}) {
   const massimo = Math.max(1, ...righe.map((r) => r.totale));
+  const valide = (r) => r.parti.filter((p) => p.cents > 0).sort((a, b) => ORDINE.indexOf(a.chi) - ORDINE.indexOf(b.chi));
+  const semplici = righe.every((r) => valide(r).length <= 1);
   return h('ul', { class: 'barre', 'aria-label': descrizione }, righe.map((r) => {
-    const parti = r.parti.filter((p) => p.cents > 0).sort((a, b) => ORDINE.indexOf(a.chi) - ORDINE.indexOf(b.chi));
+    const parti = valide(r);
+    const testa = [
+      h('span', { class: 'barre-etichetta' }, r.etichetta),
+      h('span', { class: 'barre-totale' }, formatEuro(r.totale)),
+      h('span', { class: 'barre-binario', 'aria-hidden': 'true' },
+        h('span', { class: 'barre-pieno', style: { width: `${(100 * r.totale) / massimo}%` } },
+          parti.map((p) => h('span', { class: `parte ${p.chi}`, style: { flexGrow: String(p.cents) }, dataset: { tip: `${r.etichetta} · ${p.nome}\n${formatEuro(p.cents)}` } })))),
+      r.nota ? h('span', { class: 'barre-nota' }, r.nota) : null,
+    ];
+    if (semplici) return h('li', { class: 'barre-riga' }, h('div', { class: 'barre-testa' }, testa));
     const dettaglio = h('div', { class: 'barre-dettaglio', hidden: true },
       parti.map((p) => h('span', {}, h('span', { class: `pallino ${p.chi}`, 'aria-hidden': 'true' }), `${p.nome} ${formatEuro(p.cents)}`)));
-    const riga = h('li', { class: 'barre-riga' },
+    return h('li', { class: 'barre-riga' },
       h('button', {
         type: 'button', class: 'barre-testa', 'aria-expanded': 'false',
         onClick: (e) => {
@@ -111,14 +124,7 @@ export function barreOrizzontali(righe, { descrizione = '' } = {}) {
           e.currentTarget.setAttribute('aria-expanded', aperta ? 'false' : 'true');
           dettaglio.hidden = aperta;
         },
-      },
-      h('span', { class: 'barre-etichetta' }, r.etichetta),
-      h('span', { class: 'barre-totale' }, formatEuro(r.totale)),
-      h('span', { class: 'barre-binario', 'aria-hidden': 'true' },
-        h('span', { class: 'barre-pieno', style: { width: `${(100 * r.totale) / massimo}%` } },
-          parti.map((p) => h('span', { class: `parte ${p.chi}`, style: { flexGrow: String(p.cents) }, dataset: { tip: `${r.etichetta} · ${p.nome}\n${formatEuro(p.cents)}` } }))))),
-      r.nota ? h('div', { class: 'barre-nota' }, r.nota) : null,
+      }, testa),
       dettaglio);
-    return riga;
   }));
 }
