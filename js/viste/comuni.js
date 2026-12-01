@@ -174,3 +174,97 @@ export function vuoto(titolo, testo, azione, ic = 'scontrini') {
     h('span', { class: 'vuoto-segno', 'aria-hidden': 'true' }, icona(ic)),
     h('h2', {}, titolo), testo ? h('p', {}, testo) : null, azione || null);
 }
+
+// ---------- dettagli alimentari ----------
+// Li prepara GitHub Actions in dati/alimentari.json (sync/alimentari.mjs): dall'etichetta del prodotto su Open Food Facts,
+// oppure, per quello che un'etichetta non ce l'ha (frutta e verdura sfuse…), i valori tipici della tabella Ciqual.
+// I testi vengono da fuori: entrano sempre come testo.
+
+const NB = ' '; // tra numero e unità: non va a capo
+const UNO = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 1 });
+const DUE = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 2 });
+const INTERI = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 0 });
+const VALORI = [
+  ['grassi', 'Grassi'], ['saturi', 'di cui saturi', true],
+  ['carboidrati', 'Carboidrati'], ['zuccheri', 'di cui zuccheri', true],
+  ['fibre', 'Fibre'], ['proteine', 'Proteine'], ['sale', 'Sale'],
+];
+const NOVA = { 1: 'cibo non trasformato o poco', 2: 'ingrediente da cucina', 3: 'cibo trasformato', 4: 'cibo ultra-trasformato' };
+
+/**
+ * I dettagli alimentari di un prodotto: prima quelli scelti per il vostro prodotto (chiave: il nome sullo scontrino),
+ * poi quelli del prodotto del sito Lidl (id). null se non ci sono.
+ */
+export function voceAlimentare(ctx, { chiave = null, id = null } = {}) {
+  const a = ctx.dati.alimentari;
+  if (!a) return null;
+  return (chiave && a.vostri?.[chiave]) || (id != null && a.lidl?.[String(id)]) || null;
+}
+
+/** "3,2 g", "< 0,5 g", "tracce", "—". */
+function grammi(v, k) {
+  const circa = v.circa?.[k];
+  if (circa) return circa === 'tracce' ? 'tracce' : `${circa}${NB}g`;
+  const x = v.valori[k];
+  if (x == null) return '—';
+  return `${(k === 'sale' ? DUE : UNO).format(x)}${NB}g`;
+}
+
+/** Da dove vengono i valori, in una frase. */
+function fonteAlimentare(v) {
+  if (v.fonte === 'ciqual') {
+    return `Valori tipici di «${v.tipico}», dalla tabella Ciqual dell'agenzia francese per la sicurezza alimentare (ANSES): non sono quelli di un'etichetta.`;
+  }
+  const prodotto = [v.nome, v.marca].filter(Boolean).join(', ');
+  const pezzi = [`Dall'etichetta su Open Food Facts: ${prodotto || 'prodotto'}${v.quantita ? ` (${v.quantita})` : ''}.`];
+  if (v.certezza === 'media') pezzi.push('È lo stesso tipo di prodotto: marca o formato potrebbero essere diversi da quello che comprate.');
+  if (v.valoriTipici) pezzi.push(`L'etichetta non ha i valori nutrizionali: questi sono quelli tipici di «${v.valoriTipici.tipico}» (tabella Ciqual).`);
+  return pezzi.join(' ');
+}
+
+/**
+ * I dettagli alimentari, per 100 g o 100 ml: Nutri-Score, energia, grassi, carboidrati, fibre, proteine, sale;
+ * poi allergeni, ingredienti e da dove vengono. null se non ce ne sono (per esempio per un detersivo).
+ */
+export function dettagliAlimentari(ctx, chi) {
+  const v = voceAlimentare(ctx, chi);
+  if (!v) return null;
+  const titolo = (per) => h('h3', {}, h('span', {}, 'Valori nutrizionali'), per ? h('span', { class: 'conta' }, `per${NB}${per}`) : null);
+  if (v.nessuno || !v.valori) {
+    return h('section', { class: 'alimentare' }, titolo(null), h('p', { class: 'nota' }, `Non trovati${v.nessuno ? `: ${v.nessuno}` : ''}.`));
+  }
+  const energia = v.valori.kcal == null ? '—'
+    : `${INTERI.format(v.valori.kcal)}${NB}kcal${v.valori.kj != null ? ` · ${INTERI.format(v.valori.kj)}${NB}kJ` : ''}`;
+  const righe = [h('tr', {}, h('th', { scope: 'row' }, 'Energia'), h('td', {}, energia)),
+    ...VALORI.map(([k, nome, diCui]) => h('tr', { class: diCui ? 'di-cui' : null }, h('th', { scope: 'row' }, nome), h('td', {}, grammi(v, k))))];
+  const lettere = ['a', 'b', 'c', 'd', 'e'];
+  return h('section', { class: 'alimentare' },
+    titolo(v.per),
+    v.nutriscore ? h('p', { class: 'nutriscore' },
+      h('span', {}, 'Nutri-Score'),
+      h('span', { class: 'nutriscore-scala', role: 'img', 'aria-label': `Nutri-Score ${v.nutriscore.toUpperCase()}, su una scala da A a E` },
+        lettere.map((x) => h('span', { class: x === v.nutriscore ? 'attiva' : null }, x.toUpperCase())))) : null,
+    h('table', { class: 'valori' }, h('tbody', {}, righe)),
+    v.nova ? h('p', { class: 'nota' }, `Trasformazione: ${NOVA[v.nova]} (NOVA ${v.nova} su 4).`) : null,
+    ...allergeniEIngredienti(v),
+    h('p', { class: 'nota fonte' }, fonteAlimentare(v)));
+}
+
+/**
+ * Allergeni e ingredienti dell'etichetta. Quello che Open Food Facts non dice si scrive (non indicati),
+ * così non sembra che non ci siano. I valori tipici della tabella non hanno né gli uni né gli altri.
+ */
+function allergeniEIngredienti(v) {
+  if (v.fonte !== 'off') return [];
+  const allergeni = v.allergeni?.length
+    ? h('p', { class: 'allergeni' }, h('strong', {}, 'Allergeni: '), `${v.allergeni.join(', ')}.`)
+    : v.ingredienti ? h('p', { class: 'allergeni' }, h('strong', {}, 'Allergeni: '), 'nessuno indicato.') : null;
+  return [
+    allergeni,
+    v.tracce?.length ? h('p', { class: 'allergeni' }, h('strong', {}, 'Può contenere: '), `${v.tracce.join(', ')}.`) : null,
+    v.ingredienti ? h('details', { class: 'piega ingredienti' }, h('summary', {}, 'Ingredienti'), h('p', {}, v.ingredienti))
+      : h('p', { class: 'nota' }, v.allergeni?.length
+        ? 'Ingredienti: non indicati su Open Food Facts.'
+        : 'Ingredienti e allergeni: non indicati su Open Food Facts, guarda l\'etichetta.'),
+  ];
+}

@@ -8,7 +8,7 @@ import { h, scelta, apriFoglio, messaggio, icona, bottone } from '../dom.js';
 import { nomeLeggibile } from '../modello.js';
 import { formatEuro, cent } from '../util.js';
 import * as O from '../offerte.js';
-import { opzioniChi, vuoto, nostriProdotti, inizialiDi } from './comuni.js';
+import { opzioniChi, vuoto, nostriProdotti, inizialiDi, dettagliAlimentari } from './comuni.js';
 
 const SITO = /^https:\/\/www\.lidl\.it\//;
 // foto: dal sito Lidl, oppure (per i vostri prodotti) dal negozio Lidl su Everli
@@ -196,6 +196,8 @@ export function apriRiga(ctx, r, ora = new Date()) {
         r.legame.tipo === 'lidl' && r.chi ? h('div', { class: 'azioni fuori' }, bottone('Togli la scelta', () => { salvaChi(ctx, r, null); chiudi(); }, { tipo: 'testo' })) : null),
       h('dl', { class: 'dati-tecnici' }, righe),
       p.punti?.length ? h('ul', { class: 'lidl-punti' }, p.punti.map((t) => h('li', {}, t))) : null,
+      // valori nutrizionali, allergeni e ingredienti: del vostro prodotto se l'avete comprato, altrimenti di quello del sito
+      dettagliAlimentari(ctx, { chiave: n?.chiave, id: p.id }),
       h('div', { class: 'azioni fuori' },
         p.url && SITO.test(p.url)
           ? h('a', { href: p.url, target: '_blank', rel: 'noopener noreferrer', class: 'bottone secondario' }, icona('esterno'), h('span', {}, 'Apri su lidl.it'))
@@ -237,6 +239,8 @@ function modificaProdotto(ctx, r) {
       h('div', { class: 'scelte-foglio' },
         h('h3', {}, 'Di chi è'),
         scelta({ opzioni: opzioniChi(ctx), valore: ctx.dati.regole[n.chiave] || null, etichetta: 'Di chi è', onCambia: (chi) => { ctx.modifica('regola', { nome: n.chiave, chi }); chiudi(); } })),
+      // senza prodotto del sito questo è l'unico foglio del prodotto: qui i dettagli alimentari (con il sito, stanno nel suo foglio)
+      r.lidl ? null : dettagliAlimentari(ctx, { chiave: n.chiave }),
       h('label', { for: 'prodotto-nome' }, 'Nome'), nome,
       h('label', { for: 'prodotto-categoria' }, 'Categoria'), categoria,
       h('div', { class: 'azioni' }, h('button', { type: 'submit', class: 'bottone primario' }, 'Salva')));

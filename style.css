@@ -775,6 +775,29 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 0; 
 .dati-tecnici dd { margin: 0; overflow-wrap: anywhere; }
 .dati-tecnici a { display: inline-flex; align-items: center; min-height: 44px; margin: -12px 0; color: var(--link); font-weight: 600; }
 
+/* ---------- dettagli alimentari (fogli dei prodotti e delle righe) ---------- */
+
+.foglio-riga { display: grid; gap: var(--s5); }
+.alimentare { display: grid; gap: var(--s2); padding-top: var(--s4); border-top: 1px solid var(--linea); }
+.alimentare h3 { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s3); font-size: 15px; line-height: 20px; font-weight: 650; }
+.alimentare h3 .conta { font-size: 13px; line-height: 18px; font-weight: 550; color: var(--testo-2); white-space: nowrap; }
+.valori { width: 100%; border-collapse: collapse; font-size: 14px; line-height: 20px; }
+.valori th, .valori td { padding: 6px 0; vertical-align: baseline; }
+.valori th { text-align: left; font-weight: 400; }
+.valori td { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; padding-left: var(--s3); }
+.valori tr + tr > * { border-top: 1px solid var(--linea); }
+.valori .di-cui th { padding-left: var(--s4); color: var(--testo-2); }
+.valori .di-cui td { font-weight: 400; color: var(--testo-2); }
+.nutriscore { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); font-size: 14px; line-height: 20px; }
+/* la scala è neutra: i colori sono solo delle persone (la lettera scelta si riconosce dal fondo pieno e dalla misura) */
+.nutriscore-scala { display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--superficie-2); }
+.nutriscore-scala > span { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 7px; font-size: 13px; font-weight: 700; color: var(--testo-2); }
+.nutriscore-scala > .attiva { width: 34px; background: var(--accento); color: var(--su-accento); font-size: 15px; }
+.allergeni { font-size: 14px; line-height: 20px; }
+.alimentare details.ingredienti > summary { font-size: 15px; line-height: 20px; font-weight: 650; }
+.ingredienti p { margin-top: var(--s2); font-size: 14px; line-height: 21px; color: var(--testo-2); overflow-wrap: anywhere; }
+.alimentare .fonte { font-size: 13px; line-height: 18px; }
+
 /* ---------- pieghe (details) ---------- */
 
 details.scheda > summary, details.piega > summary {

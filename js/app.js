@@ -52,6 +52,7 @@ function datiCorrenti() {
     lidl: v.get('offerte-lidl.json') || null, // prodotti e offerte dal sito Lidl (solo lettura)
     lidlStorico: v.get('storico-lidl.json')?.prodotti || [], // la spesa vista sul sito nelle settimane passate
     foto: v.get('foto-prodotti.json')?.foto || {}, // foto dei prodotti degli scontrini (dal negozio Lidl su Everli)
+    alimentari: v.get('alimentari.json') || null, // valori nutrizionali, allergeni, ingredienti (Open Food Facts e tabella Ciqual)
   };
 }
 

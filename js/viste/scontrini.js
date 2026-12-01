@@ -5,7 +5,7 @@ import { h, bottone, apriFoglio, conferma, messaggio, sezione, scelta, pallino }
 import { analizzaScontrino, chiRiga, scontriniPareggiati } from '../modello.js';
 import { barraParti, legenda } from '../grafici.js';
 import { formatEuro, formatGiorno, formatOra, formatMese, formatQuantita, cent, dataDa } from '../util.js';
-import { leggibile, opzioniChi, vuoto, rigaSpesa, pagantiDi, etichettaStato } from './comuni.js';
+import { leggibile, opzioniChi, vuoto, rigaSpesa, pagantiDi, etichettaStato, dettagliAlimentari } from './comuni.js';
 
 const NB = ' '; // spazio che non va a capo
 
@@ -109,7 +109,7 @@ function cambiaRiga(ctx, s, riga, cents) {
   const attuale = chiRiga(riga, regole);
   apriFoglio({
     titolo: leggibile(ctx, riga.nome),
-    contenuto: (chiudi) => h('div', { class: 'scelte-foglio' },
+    contenuto: (chiudi) => h('div', { class: 'foglio-riga' }, h('div', { class: 'scelte-foglio' },
       h('p', { class: 'nota' }, `Sullo scontrino: ${[riga.nome, quantitaPerPrezzo(riga), formatEuro(cents)].filter(Boolean).join(' · ')}`),
       h('h3', {}, 'Sempre, in tutti gli scontrini'),
       scelta({
@@ -136,5 +136,7 @@ function cambiaRiga(ctx, s, riga, cents) {
         chiudi();
       }, { tipo: 'testo' })) : null,
       attuale ? null : h('p', { class: 'nota' }, 'Prodotto nuovo: scegli di chi è.')),
+    // valori nutrizionali, allergeni e ingredienti dell'articolo
+    dettagliAlimentari(ctx, { chiave: riga.nome })),
   });
 }

@@ -17,3 +17,4 @@ Questo repository contiene solo il codice dell'app, nessun dato.
 - [Tesseract.js](https://github.com/naptha/tesseract.js) e tesseract.js-core, licenza Apache 2.0: `vendor/tesseract/`
 - Modello `ita` di [tessdata_best](https://github.com/tesseract-ocr/tessdata_best), licenza Apache 2.0: `vendor/tesseract/lang/`
 - Carattere [Inter](https://github.com/rsms/inter) (The Inter Project Authors), licenza SIL Open Font License 1.1, ridotto e chiamato «Inter Spesa»: `font/` (licenza in `font/OFL.txt`)
+- Dettagli alimentari (nei dati, non nel codice): valori nutrizionali, Nutri-Score, ingredienti e allergeni da [Open Food Facts](https://world.openfoodfacts.org), licenza [ODbL](https://opendatacommons.org/licenses/odbl/1-0/); per gli alimenti senza etichetta, valori tipici dalla [tabella Ciqual 2025](https://ciqual.anses.fr/) dell'ANSES, [Licence Ouverte 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/)

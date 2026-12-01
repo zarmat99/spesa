@@ -110,7 +110,9 @@ export function vistaImpostazioni(ctx) {
   const info = h('div', { class: 'testo-piccolo' },
     h('p', {}, `Spesa ${VERSIONE}. I dati stanno nel vostro repository privato su GitHub; le immagini degli scontrini si leggono sul telefono e non vengono caricate.`),
     // i nomi delle licenze non si spezzano ("SIL OFL 1.1" resta su una riga)
-    h('p', {}, 'Lettura del testo con Tesseract.js (licenza Apache 2.0). Carattere Inter (licenza SIL OFL 1.1).'));
+    h('p', {}, 'Lettura del testo con Tesseract.js (licenza Apache 2.0). Carattere Inter (licenza SIL OFL 1.1).'),
+    // le due fonti dei dettagli alimentari chiedono di essere citate (ODbL ed Etalab)
+    h('p', {}, 'Valori nutrizionali, ingredienti e allergeni da Open Food Facts (licenza ODbL); per gli alimenti senza etichetta, valori tipici dalla tabella Ciqual 2025 dell\'ANSES (Licence Ouverte 2.0).'));
 
   return h('div', { class: 'vista' }, nomi, telefono, rimborsi, accesso, sincronia, browser, info);
 }
