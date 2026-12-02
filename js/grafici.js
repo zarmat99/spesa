@@ -1,13 +1,14 @@
-// Grafici semplici in HTML: barre divise per persona, barre orizzontali, suggerimenti al passaggio.
-// Colori per persona: Lui = serie 1 (blu), Lei = serie 2 (arancione), Diviso = serie 3 (verde acqua).
-// Il testo resta sempre nei colori del testo; il colore lo portano solo i segni.
+// Grafici semplici in HTML (Spesa 3): barra divisa, legenda, barre orizzontali divise per persona, colonne per mese.
+// Regole della guida ai grafici: i colori sono solo delle persone (Lui, Diviso, Lei, sempre in quest'ordine);
+// il testo resta nei colori del testo; 2 px di carta tra i pezzi; barre ≤ 24 px con l'estremo arrotondato;
+// sempre la legenda o i numeri scritti accanto (il suggerimento al passaggio aggiunge, non sostituisce).
 
 import { h } from './dom.js';
 import { formatEuro } from './util.js';
 
 const ORDINE = ['lui', 'diviso', 'lei', 'nessuno'];
 
-// ---------- suggerimento (tooltip) unico per tutta l'app ----------
+// ---------- suggerimento unico per tutta l'app (mouse; al tocco su un pezzo si apre e si chiude) ----------
 
 let tip = null;
 let tipFonte = null;
@@ -21,7 +22,7 @@ function mostraTip(el, x, y) {
   tip.classList.add('visibile');
   const r = tip.getBoundingClientRect();
   const margine = 8;
-  let left = Math.min(window.innerWidth - r.width - margine, Math.max(margine, x - r.width / 2));
+  const left = Math.min(window.innerWidth - r.width - margine, Math.max(margine, x - r.width / 2));
   let top = y - r.height - 12;
   if (top < margine) top = y + 16;
   tip.style.left = `${left}px`;
@@ -54,17 +55,18 @@ export function preparaTooltip() {
   window.addEventListener('scroll', nascondiTip, { passive: true });
 }
 
+const ordina = (parti) => parti.filter((p) => p.cents > 0).sort((a, b) => ORDINE.indexOf(a.chi) - ORDINE.indexOf(b.chi));
+
 // ---------- barra divisa in parti (un intero diviso tra le persone) ----------
 
 /**
- * parti: [{ chi, cents, nome }] in qualsiasi ordine (si dispongono Lui, Diviso, Lei).
- * alta: barra da 28px con le percentuali dentro, solo dove ci stanno (quota ≥ 13 %) e mai nel "da assegnare",
- * che è un tratteggio; altrimenti sottile da 8px senza testo. Sotto c'è sempre la legenda con i numeri.
+ * parti: [{ chi, cents, nome }]. alta: 28 px con la quota dentro solo dove ci sta (≥ 14 %), mai nel «da assegnare»
+ * (tratteggio); sottile: 8 px senza testo. Sotto c'è sempre la legenda o una riga con i numeri.
  */
 export function barraParti(parti, { alta = false, descrizione = '' } = {}) {
-  const valide = parti.filter((p) => p.cents > 0).sort((a, b) => ORDINE.indexOf(a.chi) - ORDINE.indexOf(b.chi));
+  const valide = ordina(parti);
   const totale = valide.reduce((t, p) => t + p.cents, 0);
-  const aria = valide.map((p) => `${p.nome} ${Math.round((100 * p.cents) / totale)}%`).join(', ');
+  const aria = valide.map((p) => `${p.nome} ${formatEuro(p.cents)}, ${Math.round((100 * p.cents) / totale)}%`).join('; ');
   const barra = h('div', { class: `barra-parti${alta ? ' alta' : ''}`, role: 'img', 'aria-label': `${descrizione ? `${descrizione}: ` : ''}${aria}` });
   if (!totale) {
     barra.classList.add('vuota');
@@ -74,57 +76,61 @@ export function barraParti(parti, { alta = false, descrizione = '' } = {}) {
     const quota = p.cents / totale;
     const pct = Math.round(quota * 100);
     barra.append(h('div', {
-      class: `parte ${p.chi}`,
+      class: p.chi,
       style: { flexGrow: String(p.cents) },
       dataset: { tip: `${p.nome}\n${formatEuro(p.cents)} · ${pct}%` },
-    }, alta && quota >= 0.13 && p.chi !== 'nessuno' ? h('span', {}, `${pct}%`) : null));
+    }, alta && quota >= 0.14 && p.chi !== 'nessuno' ? `${pct}%` : null));
   }
   return barra;
 }
 
-/** Legenda in ordine di barra, con il pallino accanto al nome. */
-export function legenda(voci, { inRiga = false } = {}) {
-  return h('ul', { class: `legenda${inRiga ? ' in-riga' : ''}` }, voci.map((v) => h('li', {},
-    h('span', { class: `pallino ${v.chi}`, 'aria-hidden': 'true' }),
-    h('span', { class: 'legenda-nome' }, v.nome),
-    v.valore != null ? h('span', { class: 'legenda-valore' }, v.valore) : null,
+/** Legenda nell'ordine della barra: quadretto, nome, valore a destra, nota sotto. */
+export function legenda(voci) {
+  return h('ul', { class: 'legenda' }, voci.map((v) => h('li', {},
+    h('span', { class: `quadretto ${v.chi}`, 'aria-hidden': 'true' }),
+    h('span', {}, v.nome),
+    v.valore != null ? h('span', { class: 'legenda-valore' }, v.valore) : h('span'),
     v.nota ? h('span', { class: 'legenda-nota' }, v.nota) : null)));
 }
 
-// ---------- barre orizzontali (categorie, mesi, prodotti) ----------
+// ---------- barre orizzontali divise per persona (reparti, prodotti) ----------
 
 /**
- * righe: [{ etichetta, parti: [{ chi, cents, nome }], totale, nota? }]
- * Le barre partono tutte da sinistra e si confrontano con la più lunga.
- * Con più parti, toccando una riga si aprono gli importi di ognuna (la "tabella"). Con una parte sola
- * (Spesa tipica: una persona) il dettaglio ripeterebbe il totale: la riga non si tocca.
+ * righe: [{ etichetta, parti: [{ chi, cents, nome }], totale, nota?, onClick? }]
+ * Tutte partono da sinistra e si confrontano con la più lunga. Il totale è scritto a destra (è la «tabella»).
  */
 export function barreOrizzontali(righe, { descrizione = '' } = {}) {
   const massimo = Math.max(1, ...righe.map((r) => r.totale));
-  const valide = (r) => r.parti.filter((p) => p.cents > 0).sort((a, b) => ORDINE.indexOf(a.chi) - ORDINE.indexOf(b.chi));
-  const semplici = righe.every((r) => valide(r).length <= 1);
   return h('ul', { class: 'barre', 'aria-label': descrizione }, righe.map((r) => {
-    const parti = valide(r);
-    const testa = [
+    const parti = ordina(r.parti);
+    const aria = parti.length > 1 ? parti.map((p) => `${p.nome} ${formatEuro(p.cents)}`).join(', ') : null;
+    return h('li', {},
       h('span', { class: 'barre-etichetta' }, r.etichetta),
       h('span', { class: 'barre-totale' }, formatEuro(r.totale)),
-      h('span', { class: 'barre-binario', 'aria-hidden': 'true' },
+      h('span', { class: 'barre-binario', role: aria ? 'img' : null, 'aria-label': aria, 'aria-hidden': aria ? null : 'true' },
         h('span', { class: 'barre-pieno', style: { width: `${(100 * r.totale) / massimo}%` } },
-          parti.map((p) => h('span', { class: `parte ${p.chi}`, style: { flexGrow: String(p.cents) }, dataset: { tip: `${r.etichetta} · ${p.nome}\n${formatEuro(p.cents)}` } })))),
-      r.nota ? h('span', { class: 'barre-nota' }, r.nota) : null,
-    ];
-    if (semplici) return h('li', { class: 'barre-riga' }, h('div', { class: 'barre-testa' }, testa));
-    const dettaglio = h('div', { class: 'barre-dettaglio', hidden: true },
-      parti.map((p) => h('span', {}, h('span', { class: `pallino ${p.chi}`, 'aria-hidden': 'true' }), `${p.nome} ${formatEuro(p.cents)}`)));
-    return h('li', { class: 'barre-riga' },
-      h('button', {
-        type: 'button', class: 'barre-testa', 'aria-expanded': 'false',
-        onClick: (e) => {
-          const aperta = e.currentTarget.getAttribute('aria-expanded') === 'true';
-          e.currentTarget.setAttribute('aria-expanded', aperta ? 'false' : 'true');
-          dettaglio.hidden = aperta;
-        },
-      }, testa),
-      dettaglio);
+          parti.map((p) => h('span', { class: p.chi, style: { flexGrow: String(p.cents) }, dataset: { tip: `${r.etichetta} · ${p.nome}\n${formatEuro(p.cents)}` } })))),
+      r.nota ? h('span', { class: 'barre-nota' }, r.nota) : null);
   }));
+}
+
+// ---------- colonne per mese ----------
+
+/**
+ * mesi: [{ etichetta (breve), aria (lunga), parti: [{ chi, cents, nome }], totale }], dal più vecchio.
+ * Una colonna per mese (≤ 24 px), i pezzi delle persone impilati con 2 px di carta, il totale sopra.
+ */
+export function colonneMesi(mesi, { descrizione = '' } = {}) {
+  const massimo = Math.max(1, ...mesi.map((m) => m.totale));
+  const ALTEZZA = 140;
+  return h('figure', { class: 'grafico-mesi', 'aria-label': descrizione },
+    h('div', { class: 'colonne' }, mesi.map((m) => {
+      const parti = ordina(m.parti);
+      const alta = Math.max(4, Math.round((ALTEZZA * m.totale) / massimo));
+      return h('div', { class: 'colonna', role: 'img', 'aria-label': `${m.aria}: ${formatEuro(m.totale)}; ${parti.map((p) => `${p.nome} ${formatEuro(p.cents)}`).join(', ')}` },
+        h('span', { class: 'colonna-totale' }, formatEuro(m.totale).replace(/,\d\d/, '')),
+        h('span', { class: 'colonna-pila', style: { height: `${alta}px` } },
+          parti.map((p) => h('span', { class: p.chi, style: { flexGrow: String(p.cents) }, dataset: { tip: `${m.aria} · ${p.nome}\n${formatEuro(p.cents)}` } }))));
+    })),
+    h('div', { class: 'colonne-mesi', 'aria-hidden': 'true' }, mesi.map((m) => h('span', {}, m.etichetta))));
 }

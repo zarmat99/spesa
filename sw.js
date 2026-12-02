@@ -1,24 +1,26 @@
 // Service worker: l'app si apre anche senza rete (carattere compreso); il lettore di testo resta sul telefono dopo il primo uso.
 // Le chiamate a GitHub non passano mai da qui (niente cache dei dati).
 
-const VERSIONE = 'spesa-2.1.0'; // da cambiare a ogni pubblicazione (insieme a js/versione.js)
+const VERSIONE = 'spesa-3.0.0'; // da cambiare a ogni pubblicazione (insieme a js/versione.js)
 const LETTORE = 'spesa-lettore-tesseract-7.0.0';
 
+// tutti i file dell'app tranne il lettore di testo (che si scarica al primo uso e ha la sua cache)
 const GUSCIO = [
   './',
   './index.html',
   './style.css',
-  './font/InterSpesa.woff2',
+  './font/FigtreeSpesa.woff2',
   './manifest.webmanifest',
   './icone/icona-192.png',
   './icone/icona-512.png',
   './icone/apple-touch-icon.png',
   './js/app.js',
+  './js/accesso.js',
   './js/archivio.js',
   './js/cifra.js',
-  './js/viste/password.js',
   './js/dom.js',
   './js/grafici.js',
+  './js/guscio.js',
   './js/lettura.js',
   './js/modello.js',
   './js/modifiche.js',
@@ -27,13 +29,13 @@ const GUSCIO = [
   './js/util.js',
   './js/versione.js',
   './js/viste/aggiungi.js',
-  './js/viste/benvenuto.js',
   './js/viste/comuni.js',
+  './js/viste/conti.js',
   './js/viste/impostazioni.js',
+  './js/viste/ingresso.js',
   './js/viste/prodotti.js',
-  './js/viste/riepilogo.js',
-  './js/viste/scontrini.js',
-  './js/viste/tipica.js',
+  './js/viste/scontrino.js',
+  './js/viste/statistiche.js',
 ];
 
 self.addEventListener('install', (e) => {

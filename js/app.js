@@ -1,37 +1,39 @@
-// Avvio, navigazione e stato dell'app.
+// Avvio dell'app: l'ingresso con la password (logica di Casa), l'archivio (i dati su GitHub, la copia e la coda sul
+// telefono), il disegno delle pagine (rotte, testata e barra stanno in guscio.js), gli aggiornamenti (service worker).
 
-import { h, icona, messaggio, chiudiFoglio } from './dom.js';
-import { Archivio, leggiConfig, salvaConfig, dimenticaChiave, leggiChi } from './archivio.js';
+import { h, icona, messaggio, chiudiFoglio, bottone } from './dom.js';
+import { Archivio, leggiConfig, salvaConfig, dimenticaChiave, leggiChi, salvaChi, cancellaTutto, testoFile } from './archivio.js';
+import { statoChiaveCifrata } from './cifra.js';
 import { preparaTooltip, nascondiTip } from './grafici.js';
-import { daFare } from './modello.js';
-import { vistaRiepilogo } from './viste/riepilogo.js';
-import { vistaTipica } from './viste/tipica.js';
-import { vistaScontrini, vistaScontrino } from './viste/scontrini.js';
-import { vistaProdotti } from './viste/prodotti.js';
-import { vistaAggiungi } from './viste/aggiungi.js';
-import { vistaImpostazioni } from './viste/impostazioni.js';
-import { vistaBenvenuto } from './viste/benvenuto.js';
-import { giorniA } from './viste/password.js';
+import { rottaDa, disegnaPagina, seguiScorrimento, testata } from './guscio.js';
+import { vistaIngresso } from './viste/ingresso.js';
+import { vuoto } from './viste/comuni.js';
+import * as accesso from './accesso.js';
+import { VERSIONE } from './versione.js';
 
 const app = {
   archivio: null,
   config: null,
-  ui: { periodo: 'tutto', tipicaChi: 'lui', prodottiFiltro: 'tutti', prodottiCerca: '' },
-  bozza: null,
+  ui: { periodo: 'tutto', tipicaChi: 'lui', prodottiFiltro: 'tutti', prodottiCerca: '', prodottiCategoria: '', prodottiSconti: false },
+  bozza: null, // lo scontrino in lettura o in revisione: resta in memoria cambiando pagina («Riprendi lo scontrino»)
+  ultimaAggiunta: null, // { id, quando }: la spesa appena salvata lampeggia una volta nei Conti
   rottaPrecedente: null,
-  daDove: null, // la pagina dell'app da cui si è arrivati (la freccia "indietro" ci torna con history.back())
-  testata: null, // titolo e opzioni della testata di adesso, per ridisegnare solo lei
-  salvatoAlle: 0, // quando è finito l'ultimo salvataggio: "Salvato" si legge per qualche secondo, poi resta l'icona
+  daDove: null, // la pagina dell'app da cui si è arrivati (la freccia «indietro» ci torna con history.back())
+  inCima: false, // la prossima pagina si apre in cima anche tornando indietro (dopo il salvataggio di uno scontrino)
+  salvatoAlle: 0, // quando è finito l'ultimo salvataggio: «Salvato» si legge per qualche secondo, poi resta l'icona
   timerSalvato: null,
   caricamento: true,
   errore: null,
   stato: 'pronto', // pronto | salvataggio | errore
+  rinviato: false,
+  ingresso: false, // la pagina d'ingresso è già in vista (non si rifà: si perderebbe quello che si sta scrivendo)
+  motivo: null, // perché si è tornati all'ingresso: 'chiave' se GitHub ha rifiutato la chiave
+  firma: null, // i dati dell'ultimo disegno: se dopo un salvataggio sono gli stessi, si rifà solo la testata
 };
 
-const QUIETE = 4000; // dopo un salvataggio "Salvato" resta scritto per 4 s; poi, se va tutto bene, solo l'icona
-const ORA_MINUTI = { hour: '2-digit', minute: '2-digit' };
-
+const QUIETE = 4000; // dopo un salvataggio «Salvato» resta scritto per 4 s; poi, se va tutto bene, solo l'icona
 const NOMI_PREDEFINITI = { lui: 'Lui', lei: 'Lei' };
+const scorrimenti = new Map(); // indirizzo -> dove si era: tornando indietro si riprende da lì
 
 function datiCorrenti() {
   const v = app.archivio.vista();
@@ -56,6 +58,45 @@ function datiCorrenti() {
   };
 }
 
+/** Lo stato del salvataggio per la testata. */
+function statoAttuale() {
+  return {
+    stato: app.stato,
+    inAttesa: app.archivio?.inAttesa || 0,
+    errore: app.archivio?.ultimoErrore || null,
+    salvatoAlle: app.salvatoAlle,
+    aggiornatoAlle: app.archivio?.ultimoAggiornamento?.getTime() || 0,
+  };
+}
+
+// ---------- uscire da una pagina come con «indietro» ----------
+
+/**
+ * Torna alla pagina di prima con la cronologia, se si è arrivati da una pagina dell'app; altrimenti va a quella di
+ * riserva sostituendo la voce (la pagina lasciata non resta nella cronologia: lo scontrino tolto, il flusso chiuso).
+ */
+function esci(riserva = '#/', { inCima = false } = {}) {
+  if (inCima) app.inCima = true;
+  if (app.daDove != null) history.back();
+  else location.replace(riserva);
+}
+
+function scaricaCopia() {
+  const tutto = {};
+  for (const [nome, d] of app.archivio.vista()) tutto[nome] = d;
+  const blob = new Blob([testoFile(tutto)], { type: 'application/json' });
+  const a = h('a', { href: URL.createObjectURL(blob), download: `spesa-${new Date().toISOString().slice(0, 10)}.json` });
+  document.body.append(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+
+async function scollega() {
+  await cancellaTutto();
+  location.hash = '';
+  location.reload();
+}
+
 function contesto() {
   const dati = datiCorrenti();
   if (app.archivio) {
@@ -68,6 +109,8 @@ function contesto() {
     app,
     archivio: app.archivio,
     config: app.config,
+    versione: VERSIONE,
+    ora: () => new Date(),
     nome: (chi) => {
       if (chi === 'diviso') return 'Diviso';
       if (chi === 'nessuno' || !chi) return 'Da assegnare';
@@ -77,166 +120,204 @@ function contesto() {
       await app.archivio.modifica(op, args);
     },
     vai: (rotta) => {
-      if (location.hash === rotta) disegna(); else location.hash = rotta;
+      if ((location.hash || '#/') === rotta) disegna(); else location.hash = rotta;
     },
+    indietro: (riserva) => esci(riserva),
+    esci,
     ridisegna: () => disegna(),
+    // per quello che arriva da solo (una lettura finita o fallita mentre si è altrove): non mentre si scrive
+    ridisegnaInSottofondo: () => disegnaDaEvento(),
     aggiorna: () => aggiornaDaGitHub(true),
+    salvaChi: (chi) => {
+      salvaChi(chi);
+      app.config.chi = chi;
+      if (app.archivio) app.archivio.chiScrive = dati.persone[chi]?.nome || chi;
+    },
+    scaricaCopia,
+    scollega,
+    accesso: {
+      nomi: () => accesso.nomiRepo(),
+      cambiaPassword: (password) => accesso.cambiaPassword(app.config, password),
+      rinnova: async (d) => {
+        const nuova = await accesso.rinnova(d);
+        Object.assign(app.config, { token: nuova.token, scadenza: nuova.scadenza || '' });
+        app.archivio.token = nuova.token;
+        salvaConfig(app.config);
+      },
+    },
   };
-}
-
-// ---------- rotte ----------
-
-const PAGINE = [
-  { rotta: '#/', titolo: 'Riepilogo', icona: 'casa' },
-  { rotta: '#/tipica', titolo: 'Spesa tipica', breve: 'Tipica', icona: 'tipica' },
-  { rotta: '#/aggiungi', titolo: 'Aggiungi', icona: 'piu', centrale: true },
-  { rotta: '#/scontrini', titolo: 'Scontrini', icona: 'scontrini' },
-  { rotta: '#/prodotti', titolo: 'Prodotti', icona: 'prodotti' },
-];
-
-function rottaAttuale() {
-  const r = location.hash || '#/';
-  if (r.startsWith('#/scontrino/')) return { nome: 'scontrino', id: decodeURIComponent(r.slice('#/scontrino/'.length)), pagina: '#/scontrini' };
-  if (r === '#/offerte') return { nome: 'prodotti', pagina: '#/prodotti' }; // indirizzo della 1.5: ora è tutto in Prodotti
-  const nomi = { '#/': 'riepilogo', '#/tipica': 'tipica', '#/aggiungi': 'aggiungi', '#/scontrini': 'scontrini', '#/prodotti': 'prodotti', '#/impostazioni': 'impostazioni' };
-  return { nome: nomi[r] || 'riepilogo', pagina: nomi[r] ? r : '#/' };
 }
 
 // ---------- disegno ----------
 
 const radice = () => document.getElementById('app');
 
-/**
- * Lo stato del salvataggio, in alto a destra. Quando va tutto bene è solo un'icona (la parola resta per chi
- * usa un lettore di schermo, l'ora nel title); le parole compaiono quando servono: "Salvato" per 4 s
- * dopo un salvataggio, "Salvo…", "Offline", "Non salvato".
- */
-function statoSalvataggio() {
-  const n = app.archivio?.inAttesa || 0;
-  if (app.stato === 'errore' && app.archivio?.ultimoErrore) {
-    const e = app.archivio.ultimoErrore;
-    const rete = e.tipo === 'rete';
-    return h('button', { type: 'button', class: `stato ${rete ? 'offline' : 'errore'}`, onClick: () => messaggio(e.message, rete ? 'info' : 'errore', 6000) },
-      icona(rete ? 'offline' : 'avviso'), h('span', {}, rete ? `Offline${n ? ` · ${n} da salvare` : ''}` : 'Non salvato'));
-  }
-  if (app.stato === 'salvataggio' || n) return h('span', { class: 'stato attesa' }, icona('nuvola'), h('span', {}, 'Salvo…'));
-  const aggiornato = app.archivio?.ultimoAggiornamento?.getTime() || 0;
-  if (!app.salvatoAlle && !aggiornato) return null;
-  if (app.salvatoAlle && Date.now() - app.salvatoAlle < QUIETE) return h('span', { class: 'stato' }, icona('nuvolaOk'), h('span', {}, 'Salvato'));
-  const salvato = app.salvatoAlle >= aggiornato;
-  const quando = new Date(salvato ? app.salvatoAlle : aggiornato).toLocaleTimeString('it-IT', ORA_MINUTI);
-  return h('span', { class: 'stato quieto', title: `${salvato ? 'Salvato' : 'Aggiornato'} alle ${quando}` }, icona('nuvolaOk'), h('span', {}, 'Salvato'));
+function attesa(testo) {
+  return h('div', { class: 'attesa-grande' }, h('div', { class: 'girella', 'aria-hidden': 'true' }), h('p', {}, testo));
 }
 
 /**
- * La testata: titolo, stato del salvataggio, ingranaggio. indietro: indirizzo di riserva della freccia
- * (dettaglio di uno scontrino, Impostazioni); se l'app conosce la pagina di prima, la freccia ci torna.
- */
-function testata(titolo, { indietro = null, ingranaggio = true } = {}) {
-  return h('header', { class: `testata${indietro ? ' con-indietro' : ''}` },
-    indietro ? h('a', {
-      href: indietro, class: 'bottone-icona indietro', 'aria-label': 'Indietro',
-      // la pagina di prima può essere '' (l'app aperta senza #): vale anche quella
-      onClick: (e) => { if (app.daDove != null) { e.preventDefault(); history.back(); } },
-    }, icona('indietro')) : null,
-    h('h1', {}, titolo),
-    h('div', { class: 'testata-destra' },
-      statoSalvataggio(),
-      ingranaggio ? h('a', { href: '#/impostazioni', class: 'bottone-icona', 'aria-label': 'Impostazioni' }, icona('impostazioni')) : null));
-}
-
-/** Ridisegna solo la testata (per esempio mentre si scrive in un campo). false se non c'è. */
-function rifaiTestata() {
-  const vecchia = radice()?.querySelector('header.testata');
-  if (!vecchia || !app.testata) return false;
-  vecchia.replaceWith(testata(app.testata.titolo, app.testata.opzioni));
-  return true;
-}
-
-const muoviPiano = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-
-function barraPagine(attiva, ctx) {
-  const df = daFare(ctx.dati);
-  return h('nav', { class: 'pagine', 'aria-label': 'Pagine' }, PAGINE.map((p) => h('a', {
-    href: p.rotta,
-    class: `${p.centrale ? 'centrale' : ''}${p.rotta === attiva ? ' attiva' : ''}`,
-    'aria-current': p.rotta === attiva ? 'page' : null,
-    // toccare la pagina in cui si è riporta in cima (da un dettaglio, invece, si va alla sua pagina)
-    onClick: (e) => {
-      if ((location.hash || '#/') !== p.rotta) return;
-      e.preventDefault();
-      window.scrollTo({ top: 0, behavior: muoviPiano() ? 'auto' : 'smooth' });
-    },
-  },
-  h('span', { class: 'pagine-icona' }, icona(p.icona),
-    p.rotta === '#/prodotti' && df.prodotti.length ? h('span', { class: 'bollino', 'aria-label': `${df.prodotti.length} da assegnare` }, String(df.prodotti.length)) : null),
-  h('span', { class: 'pagine-testo' }, p.breve || p.titolo))));
-}
-
-/**
- * La pagina dell'app da cui si è arrivati: la freccia "indietro" ci torna con history.back(). Si scrive nella voce
+ * La pagina dell'app da cui si è arrivati: la freccia «indietro» ci torna con history.back(). Si scrive nella voce
  * della cronologia, così vale anche tornando avanti e indietro o dopo un ricaricamento; aperta da fuori
  * (un collegamento, la prima apertura) non c'è, e la freccia va alla pagina di riserva.
+ * true se la voce era già stata vista: si sta tornando (indietro o avanti) a una pagina di prima.
  */
 function ricordaDaDove() {
   const voce = history.state;
   if (voce && typeof voce === 'object' && 'daDove' in voce) {
     app.daDove = voce.daDove;
-    return;
+    return true;
   }
   app.daDove = app.rottaPrecedente;
   try { history.replaceState({ ...(voce && typeof voce === 'object' ? voce : {}), daDove: app.daDove }, ''); } catch { /* senza cronologia resta il collegamento */ }
+  return false;
+}
+
+// i file che l'app scrive (piccoli): per sapere se i dati sono cambiati si confronta il contenuto; gli altri (offerte,
+// storico, foto, valori alimentari: li scrive GitHub Actions) bastano i loro sha
+const SCRITTI = /^(impostazioni|regole|catalogo|pagamenti|scontrini-[\w-]+)\.json$/;
+function firmaDati() {
+  if (!app.archivio) return null;
+  const parti = [];
+  for (const [nome, d] of app.archivio.vista()) parti.push(nome, SCRITTI.test(nome) ? JSON.stringify(d) : app.archivio.file.get(nome)?.sha || '');
+  return parti.join('\n');
 }
 
 export function disegna() {
   nascondiTip();
+  app.rinviato = false; // un disegno intero vale anche per i ridisegni rimandati
   const el = radice();
   if (!app.config) {
-    el.replaceChildren(vistaBenvenuto({ collega: collegaNuovo }));
+    mostraIngresso();
     return;
   }
+  const r = rottaDa(location.hash);
   if (app.caricamento && !app.archivio?.file.size) {
-    el.replaceChildren(h('div', { class: 'attesa-grande' }, h('div', { class: 'girella', 'aria-hidden': 'true' }), h('p', {}, 'Scarico i dati…')));
+    document.body.classList.add('senza-nav');
+    el.replaceChildren(attesa('Scarico i dati…'));
     return;
   }
-  if (app.errore && !app.archivio?.file.size) {
-    el.replaceChildren(h('div', { class: 'vista errore-grande' },
-      h('h1', {}, 'Non riesco a scaricare i dati'),
-      h('p', {}, app.errore.message),
-      h('div', { class: 'azioni' },
-        h('button', { type: 'button', class: 'bottone primario', onClick: () => aggiornaDaGitHub(true) }, 'Riprova'),
-        h('a', { href: '#/impostazioni', class: 'bottone secondario' }, 'Impostazioni'))));
+  // senza dati si possono aprire solo le Impostazioni (per rinnovare la chiave o scollegare il browser)
+  if (app.errore && !app.archivio?.file.size && r.nome !== 'impostazioni') {
+    document.body.classList.add('senza-nav');
+    el.replaceChildren(h('main', { id: 'contenuto', class: 'vista senza-nav' },
+      vuoto('Non riesco a scaricare i dati', app.errore.message, h('div', { class: 'azioni centro' },
+        bottone('Riprova', () => aggiornaDaGitHub(true), { tipo: 'primario', icona: 'aggiorna' }),
+        h('a', { href: '#/impostazioni', class: 'bottone secondario' }, 'Impostazioni')), 'offline')));
+    document.title = 'Spesa';
+    app.rottaPrecedente = null;
     return;
   }
 
-  const r = rottaAttuale();
-  const ctx = contesto();
-  let vista, titolo, opzioni = {};
-  switch (r.nome) {
-    case 'tipica': titolo = 'Spesa tipica'; vista = vistaTipica(ctx); break;
-    case 'scontrini': titolo = 'Scontrini'; vista = vistaScontrini(ctx); break;
-    case 'scontrino': titolo = 'Scontrino'; opzioni = { indietro: '#/scontrini' }; vista = vistaScontrino(ctx, r.id); break;
-    case 'prodotti': titolo = 'Prodotti'; vista = vistaProdotti(ctx); break;
-    case 'aggiungi': titolo = 'Aggiungi'; vista = vistaAggiungi(ctx); break;
-    // le Impostazioni sono questa pagina: niente ingranaggio, la freccia torna indietro
-    case 'impostazioni': titolo = 'Impostazioni'; opzioni = { indietro: '#/', ingranaggio: false }; vista = vistaImpostazioni(ctx); break;
-    default: titolo = 'Spesa'; vista = vistaRiepilogo(ctx);
-  }
   const stessa = app.rottaPrecedente === location.hash;
-  if (!stessa) ricordaDaDove();
-  const y = window.scrollY;
-  const attivo = document.activeElement?.id;
-  app.testata = { titolo, opzioni };
-  el.replaceChildren(testata(titolo, opzioni), h('main', { id: 'contenuto' }, vista), barraPagine(r.pagina, ctx));
-  if (stessa) {
-    window.scrollTo(0, y);
-    if (attivo) document.getElementById(attivo)?.focus({ preventScroll: true });
-  } else {
-    window.scrollTo(0, 0);
+  // l'errore di una lettura fallita si vede una volta (nella scelta, o nei Conti se si era altrove): visto, cambiando
+  // pagina non resta per la prossima volta
+  if (!stessa && r.nome !== 'aggiungi' && app.bozza?.fase === 'scelta' && app.bozza.visto) app.bozza = null;
+  let y = null;
+  if (!stessa) {
+    // si lascia una pagina: si ricorda dove si era, per ritrovarla tornando indietro
+    if (app.rottaPrecedente != null) scorrimenti.set(app.rottaPrecedente || '#/', window.scrollY);
+    const tornato = ricordaDaDove();
     chiudiFoglio();
+    if (tornato && !app.inCima) y = scorrimenti.get(location.hash || '#/') ?? null;
   }
+  app.inCima = false;
+  disegnaPagina(el, r, contesto(), statoAttuale(), { stessa, y });
   app.rottaPrecedente = location.hash;
-  document.title = titolo === 'Spesa' ? 'Spesa' : `${titolo} · Spesa`;
+  app.firma = firmaDati();
+  app.giorno = giornoDi();
+}
+
+// il giorno dell'ultimo disegno: le pagine dicono «oggi», «Fino a lun 1 dic», i giorni alla scadenza della chiave.
+// Il giorno dopo vanno rifatte anche se i dati sono gli stessi
+const giornoDi = (d = new Date()) => `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+/** La pagina disegnata vale ancora: stessi dati e stesso giorno (allora basta rifare la testata). */
+const paginaValida = () => firmaDati() === app.firma && giornoDi() === app.giorno;
+
+/** Ridisegna solo la testata (lo stato del salvataggio). false se non c'è. */
+function rifaiTestata() {
+  const vecchia = radice()?.querySelector('header.barra');
+  if (!vecchia || !app.config || !app.archivio) return false;
+  vecchia.replaceWith(testata(rottaDa(location.hash), contesto(), statoAttuale()));
+  return true;
+}
+
+// dove si scrive: rifare la pagina perderebbe tasti, cursore o tastiera (su iPhone). Un menu a tendina o un pulsante
+// con il fuoco non contano: su Safari il fuoco resta sul menu dei filtri anche dopo, e i ridisegni resterebbero fermi
+const SI_SCRIVE = 'textarea, input:not([type]), input[type="text"], input[type="search"], input[type="password"], input[type="email"], input[type="number"], input[type="tel"], input[type="url"]';
+
+/**
+ * Ridisegno chiesto da un evento in sottofondo (modifica, salvataggio, aggiornamento, una lettura finita):
+ * se si sta scrivendo in un campo della pagina, aggiorno solo la testata e ridisegno quando il campo lascia il fuoco
+ * (o al prossimo disegno intero, che azzera il rinvio: anche se il campo sparisce senza perdere il fuoco).
+ */
+function disegnaDaEvento() {
+  const attivo = document.activeElement;
+  if (attivo && radice().contains(attivo) && attivo.matches(SI_SCRIVE)) {
+    rifaiTestata();
+    if (!app.rinviato) {
+      app.rinviato = true;
+      attivo.addEventListener('blur', () => {
+        if (!app.rinviato) return; // nel frattempo c'è stato un disegno intero
+        app.rinviato = false;
+        setTimeout(disegna, 0);
+      }, { once: true });
+    }
+    return;
+  }
+  disegna();
+}
+
+// ---------- ingresso (logica di Casa) ----------
+
+/**
+ * La pagina d'ingresso: si guarda se c'è chiave.json (accanto all'app) e si mostra «La spesa è privata»,
+ * «Configura la spesa» o «Sei offline». Con motivo 'chiave' dice che GitHub ha rifiutato la chiave salvata.
+ */
+async function mostraIngresso() {
+  if (app.ingresso) return;
+  app.ingresso = true;
+  chiudiFoglio();
+  document.body.classList.add('senza-nav');
+  document.title = 'Spesa';
+  const el = radice();
+  el.replaceChildren(attesa('Un attimo…'));
+  const stato = await statoChiaveCifrata();
+  if (app.config) return; // nel frattempo si è entrati
+  const modo = stato.blob ? 'privata' : stato.assente ? 'configura' : 'offline';
+  el.replaceChildren(vistaIngresso({
+    modo,
+    motivo: app.motivo,
+    nomi: accesso.nomiRepo(),
+    configura: async (d) => collegaNuovo(await accesso.configura(d)),
+    apri: async (password) => collegaNuovo(await accesso.apri(stato.blob, password)),
+    riprova: () => { app.ingresso = false; mostraIngresso(); },
+  }));
+  window.scrollTo(0, 0);
+}
+
+/** Entrata riuscita (password giusta o spesa appena configurata): la chiave resta su questo telefono. */
+async function collegaNuovo(config) {
+  const completa = { ...config, chi: leggiChi() };
+  salvaConfig(completa);
+  app.ingresso = false;
+  app.motivo = null;
+  location.hash = '#/';
+  await avviaArchivio(completa);
+}
+
+/** Come in Casa: chiave non valida (401) o che non vede più i dati (404) -> si torna alla password, dicendo perché. */
+function tornaAllIngresso() {
+  dimenticaChiave();
+  app.config = null;
+  app.archivio = null;
+  app.errore = null;
+  app.stato = 'pronto';
+  app.motivo = 'chiave';
+  app.ingresso = false;
+  app.rottaPrecedente = null;
+  history.replaceState(null, '', location.pathname + location.search);
+  disegna();
 }
 
 // ---------- dati ----------
@@ -249,7 +330,6 @@ async function aggiornaDaGitHub(avvisa = false) {
     if (app.archivio.inAttesa) app.archivio.svuota().catch(() => {});
     if (avvisa) messaggio('Dati aggiornati', 'ok');
   } catch (e) {
-    // come in Casa: chiave non valida (401) o che non vede più i dati (404) -> si torna alla password
     if (e.tipo === 'chiave' || e.tipo === 'non-trovato') {
       tornaAllIngresso();
       return;
@@ -259,42 +339,17 @@ async function aggiornaDaGitHub(avvisa = false) {
     app.archivio.ultimoErrore = e;
     if (avvisa || !app.archivio.file.size) messaggio(e.message, 'errore', 6000);
   } finally {
+    const primo = app.caricamento;
     app.caricamento = false;
-    if (app.config) disegna();
-  }
-}
-
-function tornaAllIngresso() {
-  dimenticaChiave();
-  app.config = null;
-  app.archivio = null;
-  app.errore = null;
-  history.replaceState(null, '', location.pathname + location.search);
-  disegna();
-}
-
-/** Come in Casa: avviso quando la chiave scade entro 7 giorni (o è già scaduta). */
-function avvisoScadenza(config) {
-  const g = giorniA(config?.scadenza);
-  if (g === null || g > 7) return;
-  messaggio(g < 0 ? 'La chiave è scaduta: rinnovala nelle impostazioni.' : `La chiave scade ${g ? `tra ${g} giorni` : 'oggi'}: rinnovala nelle impostazioni.`, 'info', 8000);
-}
-
-/**
- * Ridisegno chiesto da un evento in sottofondo (salvataggio, aggiornamento):
- * se si sta scrivendo in un campo, aggiorno solo la testata e ridisegno dopo.
- */
-function disegnaDaEvento() {
-  const attivo = document.activeElement;
-  if (attivo && radice().contains(attivo) && attivo.matches('input, textarea, select')) {
-    rifaiTestata();
-    if (!app.rinviato) {
-      app.rinviato = true;
-      attivo.addEventListener('blur', () => { app.rinviato = false; setTimeout(disegna, 0); }, { once: true });
+    if (app.config) {
+      // dopo un aggiornamento in sottofondo (tornando nell'app dopo un minuto, al ritorno della rete) la pagina si rifà
+      // solo se i dati sono cambiati, e mai mentre si scrive (come per gli eventi dell'archivio): niente campo di ricerca
+      // rifatto, niente testo incollato perso. Altrimenti cambia solo lo stato in alto. Il primo caricamento e la
+      // pagina d'errore (senza dati) si disegnano sempre.
+      if (primo || !app.archivio?.file.size || !paginaValida()) disegnaDaEvento();
+      else rifaiTestata();
     }
-    return;
   }
-  disegna();
 }
 
 async function avviaArchivio(config) {
@@ -307,7 +362,7 @@ async function avviaArchivio(config) {
       if (rifaiTestata()) return;
     }
     if (ev.tipo === 'salvato') {
-      // "Salvato" si legge per qualche secondo, poi resta solo l'icona (cambia solo la testata)
+      // «Salvato» si legge per qualche secondo, poi resta solo l'icona (cambia solo la testata)
       app.salvatoAlle = Date.now();
       clearTimeout(app.timerSalvato);
       app.timerSalvato = setTimeout(() => { if (app.stato === 'pronto') rifaiTestata(); }, QUIETE + 100);
@@ -317,6 +372,9 @@ async function avviaArchivio(config) {
       app.stato = 'errore';
       if (ev.errore.tipo !== 'rete') messaggio(ev.errore.message, 'errore', 6000);
     }
+    // salvato, aggiornato senza novità, errore: se i dati della pagina sono gli stessi cambia solo lo stato in alto,
+    // e si rifà solo la testata (ridisegnare tutto costa 200 ms su iPhone). Le Impostazioni mostrano la coda: si rifanno.
+    if (ev.tipo !== 'modificato' && app.firma && rottaDa(location.hash).nome !== 'impostazioni' && paginaValida() && rifaiTestata()) return;
     disegnaDaEvento();
   });
   app.caricamento = true;
@@ -326,19 +384,13 @@ async function avviaArchivio(config) {
   await aggiornaDaGitHub(false);
 }
 
-/** Entrata riuscita (password giusta o spesa appena configurata): la chiave resta su questo telefono. */
-async function collegaNuovo(config) {
-  const completa = { ...config, chi: leggiChi() };
-  salvaConfig(completa);
-  location.hash = '#/';
-  await avviaArchivio(completa);
-  avvisoScadenza(completa);
-}
-
 // ---------- avvio ----------
 
 async function avvia() {
   preparaTooltip();
+  seguiScorrimento();
+  // la posizione nelle pagine la tiene l'app (tornando indietro si riprende da dove si era)
+  if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
   window.addEventListener('hashchange', () => disegna());
 
   document.addEventListener('visibilitychange', () => {
@@ -358,12 +410,10 @@ async function avvia() {
 
   const config = leggiConfig();
   if (!config) {
-    app.config = null;
     disegna();
     return;
   }
   await avviaArchivio(config);
-  avvisoScadenza(config);
 }
 
 // ---------- aggiornamenti dell'app (service worker) ----------
