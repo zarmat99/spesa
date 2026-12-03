@@ -58,8 +58,9 @@ export function riconcilia(el, figli) {
 // ---------- icone (griglia 24 × 24, tratto 2, estremi arrotondati; prendono il colore del testo) ----------
 
 const ICONE = {
-  // le tre sezioni
+  // le quattro sezioni
   conti: 'M4 8h15m0 0-4-4m4 4-4 4M20 16H5m0 0 4-4m-4 4 4 4',
+  lista: 'M10.5 7h9.5M10.5 12h9.5M10.5 17h9.5M4 7l1.6 1.6L8.2 6M4 12l1.6 1.6 2.6-2.6M4 17l1.6 1.6 2.6-2.6',
   prodotti: 'M3.5 12.6V4.5a1 1 0 0 1 1-1h8.1l8 8a1 1 0 0 1 0 1.4l-7.7 7.7a1 1 0 0 1-1.4 0l-8-8ZM8 8h.01',
   statistiche: 'M4 20h16M6.5 20v-6M12 20V5M17.5 20v-9',
   // azioni e segni
@@ -95,6 +96,13 @@ const ICONE = {
   lucchetto: 'M7.5 10.5V8a4.5 4.5 0 0 1 9 0v2.5M5.5 10.5h13v9.5h-13z',
   borsa: 'M5 8h14l-1.2 11a2 2 0 0 1-2 1.8H8.2a2 2 0 0 1-2-1.8L5 8Zm4 0V6.5a3 3 0 0 1 6 0V8',
   persona: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 8a7 7 0 0 1 14 0',
+  // la lista della spesa
+  carrello: 'M2.5 4h2.2l2.5 10.6a1.5 1.5 0 0 0 1.5 1.1h8a1.5 1.5 0 0 0 1.4-1.1L20.5 8H6M9.5 20.5a1 1 0 1 0 0-2 1 1 0 0 0 0 2Zm8 0a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z',
+  meno: 'M5 12h14',
+  orologio: 'M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17ZM12 7.5V12l3 2',
+  ripeti: 'M16.5 3 20 6.5 16.5 10M4 12v-.5a5 5 0 0 1 5-5h11M7.5 21 4 17.5 7.5 14M20 12v.5a5 5 0 0 1-5 5H4',
+  calendario: 'M4.5 6.5h15v13h-15zM4.5 10.5h15M8.5 4v4.5M15.5 4v4.5',
+  schermo: 'M9.5 18.5h5M10.5 21h3M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.2v.5h5V16c0-.9.4-1.6 1.1-2.2A6 6 0 0 0 12 3Z',
 };
 
 export function icona(nome, classe = 'icona') {
@@ -262,7 +270,8 @@ export function apriFoglio({ titolo, contenuto, piede = null, alChiudere, classe
   document.addEventListener('keydown', tasti);
   foglioAperto = involucro;
   requestAnimationFrame(() => {
-    const primo = pannello.querySelector('[autofocus], .foglio-corpo input:not([type=hidden]):not([hidden]), .foglio-corpo textarea');
+    // il fuoco va al primo campo, ma non a quelli facoltativi (data-fuoco="no"): la tastiera non si apre da sola per una nota
+    const primo = pannello.querySelector('[autofocus], .foglio-corpo input:not([type=hidden]):not([hidden]):not([data-fuoco="no"]), .foglio-corpo textarea:not([data-fuoco="no"])');
     (primo || pannello.querySelector('.foglio-testa .icona-bottone'))?.focus({ preventScroll: true });
   });
   involucro.chiudi = chiudi;

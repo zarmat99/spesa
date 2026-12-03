@@ -245,6 +245,27 @@ export function etichettaChi(ctx, chi) {
   return h('span', { class: 'etichetta-chi' }, disco(chi, inizialiDi(ctx)[chi] || '', 'piccolo'), h('span', {}, ctx.nome(chi)));
 }
 
+/**
+ * Quanti: [−] 2 [+] (bersagli da 44 px). Il numero cambia subito al tocco; onCambia(valore) salva.
+ * etichetta: «Quantità di Yogurt greco 0%» (per chi usa un lettore di schermo).
+ */
+export function contatore({ valore, min = 1, max = 99, onCambia, etichetta }) {
+  let v = valore;
+  const numero = h('output', { class: 'contatore-numero', 'aria-live': 'polite' }, String(v));
+  const meno = h('button', { type: 'button', class: 'contatore-tasto', 'aria-label': 'Uno in meno', disabled: v <= min, onClick: () => cambia(-1) }, icona('meno'));
+  const piu = h('button', { type: 'button', class: 'contatore-tasto', 'aria-label': 'Uno in più', disabled: v >= max, onClick: () => cambia(1) }, icona('piu'));
+  function cambia(d) {
+    const nuovo = Math.min(max, Math.max(min, v + d));
+    if (nuovo === v) return;
+    v = nuovo;
+    numero.textContent = String(v);
+    meno.disabled = v <= min;
+    piu.disabled = v >= max;
+    onCambia(v);
+  }
+  return h('div', { class: 'contatore', role: 'group', 'aria-label': etichetta }, meno, numero, piu);
+}
+
 /** Stato vuoto: un segno, il titolo, due parole e un invito a fare qualcosa. */
 export function vuoto(titolo, testo, azione, ic = 'scontrino') {
   return h('div', { class: 'vuoto' },

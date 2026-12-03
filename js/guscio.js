@@ -1,4 +1,4 @@
-// Il guscio dell'app (Spesa 3): rotte (con i vecchi indirizzi), testata, barra delle tre sezioni, pulsante «Nuovo scontrino»,
+// Il guscio dell'app (Spesa 3.1): rotte (con i vecchi indirizzi), testata, barra delle quattro sezioni, pulsante «Nuovo scontrino»,
 // disegno della pagina e scorrimento. Il resto (archivio, ingresso, service worker con eraControllata, avvisi) sta in app.js.
 
 import { h, icona, messaggio } from './dom.js';
@@ -9,10 +9,12 @@ import { vistaStatistiche } from './viste/statistiche.js';
 import { vistaScontrino } from './viste/scontrino.js';
 import { vistaAggiungi, chiudiFlusso, campoScreenshot, letturaInCorso } from './viste/aggiungi.js';
 import { vistaImpostazioni } from './viste/impostazioni.js';
+import { vistaLista, vistaNegozio, esciDalNegozio, schermoAcceso } from './viste/lista.js';
 
-/** Le tre sezioni, nella barra in basso. */
+/** Le quattro sezioni, nella barra in basso. La Lista sta accanto ai Conti e a Prodotti, da cui si aggiunge. */
 export const SEZIONI = [
   { rotta: '#/', nome: 'conti', titolo: 'Conti', icona: 'conti' },
+  { rotta: '#/lista', nome: 'lista', titolo: 'Lista', icona: 'lista' },
   { rotta: '#/prodotti', nome: 'prodotti', titolo: 'Prodotti', icona: 'prodotti' },
   { rotta: '#/statistiche', nome: 'statistiche', titolo: 'Statistiche', icona: 'statistiche' },
 ];
@@ -20,11 +22,14 @@ export const SEZIONI = [
 /**
  * Dall'indirizzo alla pagina. I vecchi indirizzi portano al posto nuovo:
  * #/tipica → Statistiche (alla spesa tipica), #/scontrini → Conti (allo storico), #/offerte → Prodotti.
+ * #/lista/negozio è la spesa in negozio: a schermo intero, senza barra, con la X per uscire.
  */
 export function rottaDa(hash) {
   const r = hash || '#/';
   if (r.startsWith('#/scontrino/')) return { nome: 'scontrino', id: decodeURIComponent(r.slice('#/scontrino/'.length)), sezione: 'conti', indietro: '#/', titolo: 'Scontrino' };
   switch (r) {
+    case '#/lista': return { nome: 'lista', sezione: 'lista', titolo: 'Lista' };
+    case '#/lista/negozio': return { nome: 'negozio', sezione: 'lista', titolo: 'In negozio', flusso: true, negozio: true };
     case '#/prodotti': case '#/offerte': return { nome: 'prodotti', sezione: 'prodotti', titolo: 'Prodotti' };
     case '#/statistiche': return { nome: 'statistiche', sezione: 'statistiche', titolo: 'Statistiche' };
     case '#/tipica': return { nome: 'statistiche', sezione: 'statistiche', titolo: 'Statistiche', ancora: 't-tipica' };
@@ -39,14 +44,19 @@ export function rottaDa(hash) {
  * Lo stato del salvataggio, in alto a destra. A riposo solo l'icona (la parola resta per chi usa un lettore
  * di schermo, l'ora nel title); le parole quando servono: «Salvato» per 4 s, «Salvo…», «Offline · 1 da salvare», «Non salvato».
  * st = { stato: 'pronto'|'salvataggio'|'errore', inAttesa, errore, salvatoAlle, aggiornatoAlle }
+ * corto: in negozio la testata ha anche la X e «3/12»: senza rete si legge «Offline · 2» (il resto lo dice il lettore di
+ * schermo e il messaggio al tocco), così «In negozio» resta intero anche a 360 px.
  */
-export function statoSalvataggio(st, QUIETE = 4000) {
+export function statoSalvataggio(st, QUIETE = 4000, { corto = false } = {}) {
   const n = st.inAttesa || 0;
   const ora = { hour: '2-digit', minute: '2-digit' };
   if (st.stato === 'errore' && st.errore) {
     const rete = st.errore.tipo === 'rete';
-    return h('button', { type: 'button', class: `stato ${rete ? 'offline' : 'errore'}`, onClick: () => messaggio(st.errore.message, rete ? 'info' : 'errore', 6000) },
-      icona(rete ? 'offline' : 'avviso'), h('span', {}, rete ? `Offline${n ? ` · ${n} da salvare` : ''}` : 'Non salvato'));
+    const lungo = `Offline${n ? ` · ${n} da salvare` : ''}`;
+    return h('button', {
+      type: 'button', class: `stato ${rete ? 'offline' : 'errore'}`, 'aria-label': rete && corto && n ? lungo : null,
+      onClick: () => messaggio(st.errore.message, rete ? 'info' : 'errore', 6000),
+    }, icona(rete ? 'offline' : 'avviso'), h('span', {}, rete ? (corto && n ? `Offline · ${n}` : lungo) : 'Non salvato'));
   }
   if (st.stato === 'salvataggio' || n) return h('span', { class: 'stato attesa' }, icona('nuvola'), h('span', {}, 'Salvo…'));
   const aggiornato = st.aggiornatoAlle || 0;
@@ -57,9 +67,19 @@ export function statoSalvataggio(st, QUIETE = 4000) {
   return h('span', { class: 'stato quieto', title: `${salvato ? 'Salvato' : 'Aggiornato'} alle ${quando}` }, icona('nuvolaOk'), h('span', {}, 'Salvato'));
 }
 
-/** La testata: titolo (o freccia e titolo, o X e titolo nel flusso), stato del salvataggio, impostazioni. */
+/** In negozio, a destra nella testata: quante voci sono prese su quante (si legge anche con un lettore di schermo). */
+function contoNegozio(ctx) {
+  const voci = ctx.dati.lista?.voci || [];
+  if (!voci.length) return null;
+  const prese = voci.filter((v) => v.presa).length;
+  return h('span', { class: 'conto-negozio', role: 'status', 'aria-label': `${prese} prese su ${voci.length}` }, `${prese}/${voci.length}`);
+}
+
+/** La testata: titolo (o freccia e titolo, o X e titolo nel flusso e in negozio), stato del salvataggio, impostazioni. */
 export function testata(r, ctx, st) {
-  const sinistra = r.flusso
+  const sinistra = r.negozio
+    ? h('button', { type: 'button', class: 'icona-bottone chiudi-flusso', 'aria-label': 'Esci dal negozio', onClick: () => esciDalNegozio(ctx) }, icona('chiudi'))
+    : r.flusso
     ? h('button', { type: 'button', class: 'icona-bottone chiudi-flusso', 'aria-label': 'Chiudi', onClick: () => chiudiFlusso(ctx) }, icona('chiudi'))
     : r.indietro ? h('a', {
       href: r.indietro, class: 'icona-bottone indietro', 'aria-label': 'Indietro',
@@ -69,11 +89,12 @@ export function testata(r, ctx, st) {
     sinistra,
     h('h1', { class: 'barra-titolo' }, r.titolo),
     h('div', { class: 'barra-destra' },
-      statoSalvataggio(st),
+      r.negozio ? contoNegozio(ctx) : null,
+      statoSalvataggio(st, undefined, { corto: Boolean(r.negozio) }),
       r.nome === 'impostazioni' || r.flusso ? null : h('a', { href: '#/impostazioni', class: 'icona-bottone', 'aria-label': 'Impostazioni' }, icona('impostazioni'))));
 }
 
-/** La barra delle tre sezioni. Il bollino su Prodotti conta i prodotti da assegnare. Toccare la sezione in cui si è riporta in cima. */
+/** La barra delle quattro sezioni. Il bollino su Prodotti conta i prodotti da assegnare. Toccare la sezione in cui si è riporta in cima. */
 export function barraSezioni(r, ctx) {
   const n = daFare(ctx.dati).prodotti.length;
   const piano = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -115,6 +136,8 @@ export function pulsanteNuovo(ctx) {
 
 export function vistaPer(r, ctx) {
   switch (r.nome) {
+    case 'lista': return vistaLista(ctx);
+    case 'negozio': return vistaNegozio(ctx);
     case 'prodotti': return vistaProdotti(ctx);
     case 'statistiche': return vistaStatistiche(ctx);
     case 'scontrino': return vistaScontrino(ctx, r.id);
@@ -164,6 +187,7 @@ export function disegnaPagina(radice, r, ctx, st, { stessa = false, y = null } =
     try { if (typeof a.selectionStart === 'number') attivo.sel = [a.selectionStart, a.selectionEnd, a.selectionDirection || 'none']; } catch { /* campi senza cursore */ }
   }
   const conNav = !r.flusso;
+  schermoAcceso(Boolean(r.negozio)); // in negozio lo schermo resta acceso; altrove si spegne come sempre
   const contenuto = vistaPer(r, ctx);
   const vecchio = [...radice.children].find((x) => x.tagName === 'MAIN');
   const sulPosto = stessa && vecchio != null && contenuto.parentNode === vecchio;
@@ -178,10 +202,11 @@ export function disegnaPagina(radice, r, ctx, st, { stessa = false, y = null } =
     vecchio.before(testata(r, ctx, st));
     vecchio.after(...dopo);
   } else {
-    const main = h('main', { id: 'contenuto', class: `vista${r.flusso ? ' flusso' : ''}${!conNav ? ' senza-nav' : ''}` }, contenuto);
+    const main = h('main', { id: 'contenuto', class: `vista${r.flusso && !r.negozio ? ' flusso' : ''}${!conNav ? ' senza-nav' : ''}${r.negozio ? ' negozio' : ''}` }, contenuto);
     radice.replaceChildren(testata(r, ctx, st), main, ...dopo);
   }
   document.body.classList.toggle('senza-nav', !conNav);
+  document.body.classList.toggle('in-negozio', Boolean(r.negozio));
   if (stessa) {
     if (!sulPosto) window.scrollTo(0, prima);
     if (attivo) {

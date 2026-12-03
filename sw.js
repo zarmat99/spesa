@@ -1,7 +1,7 @@
 // Service worker: l'app si apre anche senza rete (carattere compreso); il lettore di testo resta sul telefono dopo il primo uso.
 // Le chiamate a GitHub non passano mai da qui (niente cache dei dati).
 
-const VERSIONE = 'spesa-3.0.0'; // da cambiare a ogni pubblicazione (insieme a js/versione.js)
+const VERSIONE = 'spesa-3.1.0'; // da cambiare a ogni pubblicazione (insieme a js/versione.js)
 const LETTORE = 'spesa-lettore-tesseract-7.0.0';
 
 // tutti i file dell'app tranne il lettore di testo (che si scarica al primo uso e ha la sua cache)
@@ -22,8 +22,10 @@ const GUSCIO = [
   './js/grafici.js',
   './js/guscio.js',
   './js/lettura.js',
+  './js/lista.js',
   './js/modello.js',
   './js/modifiche.js',
+  './js/modifiche-lista.js',
   './js/ocr.js',
   './js/offerte.js',
   './js/util.js',
@@ -33,6 +35,7 @@ const GUSCIO = [
   './js/viste/conti.js',
   './js/viste/impostazioni.js',
   './js/viste/ingresso.js',
+  './js/viste/lista.js',
   './js/viste/prodotti.js',
   './js/viste/scontrino.js',
   './js/viste/statistiche.js',

@@ -359,7 +359,7 @@ main.vista.senza-nav { padding-bottom: calc(40px + env(safe-area-inset-bottom, 0
    (--piede-h lo misura aggiungi.js: con i nomi lunghi il conto va su due righe), così niente resta mai sotto il piede */
 main.vista.flusso { padding-bottom: max(calc(var(--piede-h, 132px) + 24px), calc(40px + env(safe-area-inset-bottom, 0px))); }
 
-/* navigazione in basso: tre sezioni */
+/* navigazione in basso: quattro sezioni */
 .navigazione {
   position: fixed;
   z-index: 25;
@@ -369,7 +369,7 @@ main.vista.flusso { padding-bottom: max(calc(var(--piede-h, 132px) + 24px), calc
   max-width: var(--colonna);
   margin: 0 auto;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   padding-left: max(8px, env(safe-area-inset-left, 0px));
   padding-right: max(8px, env(safe-area-inset-right, 0px));
   padding-top: 6px;
@@ -452,7 +452,7 @@ main.vista.flusso { padding-bottom: max(calc(var(--piede-h, 132px) + 24px), calc
 .fab.via:focus-visible { transform: none; opacity: 1; pointer-events: auto; }
 
 /* il contenuto di ogni pagina: blocchi uno sotto l'altro, con lo stesso respiro */
-.contenuto-conti, .contenuto-prodotti, .contenuto-statistiche, .contenuto-scontrino, .contenuto-aggiungi, .contenuto-impostazioni, .spese-tutte {
+.contenuto-conti, .contenuto-prodotti, .contenuto-statistiche, .contenuto-scontrino, .contenuto-aggiungi, .contenuto-impostazioni, .spese-tutte, .contenuto-lista, .contenuto-negozio {
   display: flex;
   flex-direction: column;
   gap: var(--s6);
@@ -1539,6 +1539,9 @@ select.gettone:focus { box-shadow: inset 0 0 0 2px var(--fuoco); }
   pointer-events: none;
 }
 body.con-foglio .messaggi, body.senza-nav .messaggi { bottom: auto; top: calc(12px + env(safe-area-inset-top, 0px)); }
+/* in negozio niente barra né piede: il messaggio (con «Annulla») sta in basso, dove arriva il pollice
+   (una classe sul body e non :has(): con 600 righe ogni ridisegno costerebbe il doppio) */
+body.in-negozio:not(.con-foglio) .messaggi { top: auto; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
 .messaggio {
   display: inline-flex;
   align-items: center;
@@ -1585,6 +1588,269 @@ body.con-foglio .messaggi, body.senza-nav .messaggi { bottom: auto; top: calc(12
 }
 /* con la pillola la pagina scende di una riga: in cima non copre niente; scorrendo passa sopra, come un avviso */
 body:has(> .nuova-versione) main.vista { padding-top: calc(var(--s2) + 60px); }
+
+/* ---------- lista della spesa (3.1) ---------- */
+/* la prossima spesa: giorno, quante voci, stima, parte di ciascuno, «Comincia la spesa» */
+.prossima { gap: 10px; }
+.prossima-testa { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s3); }
+.prossima-testa .sezione-titolo { padding-top: 0; }
+.prossima-quando { font-size: 13px; line-height: 18px; font-weight: 760; color: var(--melanzana-testo); }
+.giorno-spesa {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 52px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--foglio-2);
+  color: var(--inchiostro);
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 740;
+  text-align: left;
+}
+.giorno-spesa svg.icona { color: var(--melanzana-testo); }
+.giorno-spesa:active { background: var(--foglio-3); }
+.prossima-cifra { font-size: 16px; line-height: 22px; color: var(--inchiostro-2); }
+.prossima-cifra b { color: var(--inchiostro); font-weight: 780; }
+.parti-stima { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 15px; line-height: 22px; color: var(--inchiostro-2); font-variant-numeric: tabular-nums; }
+.parti-stima .parte { display: inline-flex; align-items: center; gap: 6px; }
+.parti-stima b { color: var(--inchiostro); font-weight: 760; }
+
+/* aggiungere: il campo e i risultati, aggiornati mentre si scrive */
+.aggiungi-voce { display: flex; flex-direction: column; gap: 8px; }
+.aggiungi-voce .cerca > svg.icona { color: var(--melanzana-testo); }
+.risultato {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) 32px;
+  align-items: center;
+  column-gap: 12px;
+  width: 100%;
+  min-height: 60px;
+  padding: 8px 14px 8px 12px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  touch-action: manipulation;
+}
+.risultato:active { background: var(--foglio-3); }
+.risultato .foto.r-foto { width: 40px; height: 40px; border-radius: 10px; }
+.r-segno { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--melanzana-tenue); color: var(--melanzana-testo); }
+.r-segno svg.icona { width: 20px; height: 20px; }
+.r-testo { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.r-nome { font-size: 16px; line-height: 21px; font-weight: 650; overflow-wrap: anywhere; }
+.r-dettagli { font-size: 13px; line-height: 18px; color: var(--inchiostro-2); }
+.r-dettagli .etichetta, .v-dettagli .etichetta, .n-dettagli .etichetta, .s-motivo .etichetta { vertical-align: 1px; min-height: 20px; }
+/* lo stato di un risultato: + (da aggiungere), spunta o quantità (già in lista) */
+.r-stato { position: relative; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--melanzana-testo); color: var(--su-melanzana); font-size: 13px; font-weight: 800; }
+.r-stato::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--melanzana-testo);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.6' stroke-linecap='round'%3E%3Cpath d='M12 6v12M6 12h12'/%3E%3C/svg%3E") center / 16px no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.6' stroke-linecap='round'%3E%3Cpath d='M12 6v12M6 12h12'/%3E%3C/svg%3E") center / 16px no-repeat;
+}
+.r-stato.in-lista { background: var(--melanzana); box-shadow: none; }
+.r-stato.in-lista::after {
+  background: var(--su-melanzana);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5.5 12.5l4 4L18.5 7.5'/%3E%3C/svg%3E") center / 16px no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5.5 12.5l4 4L18.5 7.5'/%3E%3C/svg%3E") center / 16px no-repeat;
+}
+.r-stato.in-lista:not(:empty)::after { display: none; }
+.cerca-attiva .suggerimenti, .cerca-attiva .prossima, .cerca-attiva .chiusura { display: none; }
+
+/* suggerimenti: è ora, di solito, in offerta */
+.suggerimento { display: grid; grid-template-columns: 36px minmax(0, 1fr) 44px 44px; align-items: center; gap: 2px 10px; min-height: 64px; padding: 8px 6px 8px 14px; }
+.s-segno { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--melanzana-tenue); color: var(--melanzana-testo); }
+.s-segno svg.icona { width: 19px; height: 19px; }
+.suggerimento.offerta .s-segno { background: var(--sconto-sfondo); color: var(--sconto); }
+.s-testo { min-width: 0; }
+.s-nome { font-size: 16px; line-height: 21px; font-weight: 650; overflow-wrap: anywhere; }
+.s-motivo { font-size: 13px; line-height: 18px; color: var(--inchiostro-2); }
+.s-motivo b { color: var(--inchiostro); font-weight: 700; }
+.icona-bottone.s-piu { color: var(--su-melanzana); position: relative; isolation: isolate; }
+.icona-bottone.s-piu::before { content: ""; position: absolute; inset: 4px; z-index: -1; border-radius: 50%; background: var(--melanzana); }
+.icona-bottone.s-no { color: var(--inchiostro-2); }
+.vedi-tutti { align-self: flex-start; }
+.elenco.riquadrato { box-shadow: inset 0 0 0 1px var(--linea); }
+
+/* le voci, per reparto */
+.voce-apri {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 12px;
+  width: 100%;
+  min-height: 68px;
+  padding: 10px 14px 10px 12px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+.voce-apri:active { background: var(--foglio-3); }
+.foto.v-foto, .foto.n-foto { width: 48px; height: 48px; border-radius: 10px; }
+.v-testo, .n-testo { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.v-nome { font-size: 16px; line-height: 21px; font-weight: 650; overflow-wrap: anywhere; }
+.v-qta { margin-left: 6px; color: var(--melanzana-testo); font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.v-dettagli { font-size: 13px; line-height: 18px; color: var(--inchiostro-2); }
+.v-avviso { color: var(--attenzione-testo); font-weight: 650; }
+.v-destra { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.v-importo { font-size: 15px; line-height: 20px; font-weight: 720; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.etichetta.nuova { background: var(--melanzana-tenue); color: var(--melanzana-testo); }
+.presa-riga { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 52px; padding: 8px 16px; }
+.presa-riga .n-spunta { width: 28px; height: 28px; }
+.presa-riga .n-spunta.presa::after { -webkit-mask-size: 18px; mask-size: 18px; }
+.fatta-riga { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 60px; padding: 8px 8px 8px 16px; }
+
+/* dopo lo scontrino: quante voci fatte, «Vedi», chiudi */
+.fascia.chiusura { align-items: center; }
+.fascia.chiusura > p { flex: 1; min-width: 0; }
+.chiusura-azioni { display: flex; align-items: center; margin: -10px -10px -10px 0; }
+.chiusura-azioni .bottone.testo { color: var(--ok-testo); text-decoration: underline; text-underline-offset: 3px; padding: 0 8px; }
+.chiusura-azioni .icona-bottone { color: var(--ok-testo); }
+
+/* il giorno della spesa */
+.giorni { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.giorno { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 64px; border: 0; border-radius: 16px; background: var(--foglio-2); color: var(--inchiostro); }
+.giorno:active { background: var(--foglio-3); }
+.giorno .g-nome { font-size: 13px; line-height: 17px; font-weight: 650; color: var(--inchiostro-2); }
+.giorno .g-numero { font-size: 20px; line-height: 24px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.giorno.scelto { background: var(--melanzana); color: var(--su-melanzana); }
+.giorno.scelto .g-nome { color: inherit; }
+
+/* quanti: − 2 + */
+.contatore { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: var(--r-pillola); background: var(--foglio-2); }
+.contatore-tasto { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: var(--foglio); color: var(--inchiostro); box-shadow: 0 1px 2px rgba(29, 24, 34, 0.14); touch-action: manipulation; }
+.contatore-tasto:disabled { opacity: 0.4; box-shadow: none; }
+.contatore-tasto svg.icona { width: 20px; height: 20px; }
+.contatore-numero { min-width: 38px; text-align: center; font-size: 18px; font-weight: 800; font-variant-numeric: tabular-nums; }
+
+/* nel foglio del prodotto: la sua voce della lista */
+.nella-lista { gap: 12px; }
+.nella-lista.con-voce { padding: 14px; border-radius: 18px; background: var(--melanzana-tenue); }
+.nella-lista.con-voce .contatore { background: var(--foglio); }
+.nella-lista.con-voce .contatore-tasto { background: var(--melanzana-tenue); box-shadow: none; }
+.nella-lista-riga { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.nella-lista-titolo { display: inline-flex; align-items: center; gap: 8px; font-size: 16px; line-height: 22px; font-weight: 760; color: var(--melanzana-testo); }
+.nella-lista-piede { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; }
+.nella-lista-piede .nota-piccola { color: var(--melanzana-testo); }
+.nella-lista .bottone.testo { margin-right: -8px; }
+
+/* in Prodotti: il «+» sull'angolo della foto (un nodo solo: il cerchio e il segno li disegna il CSS) */
+/* il cerchio e il «+» sono lo sfondo del pulsante stesso, ritagliato sul contenuto (44 px da toccare, 26 px da vedere):
+   niente pseudo-elementi né maschere, che su 629 righe costano a ogni ridisegno. In lista: la spunta (sotto) o il numero. */
+.riga-prodotto > .piu-lista {
+  position: absolute;
+  z-index: 2;
+  left: 40px;
+  top: 40px;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 9px;
+  border: 0;
+  border-radius: 50%;
+  background-clip: content-box;
+  background-origin: content-box;
+  background-color: transparent;
+  background-image:
+    linear-gradient(var(--melanzana-testo), var(--melanzana-testo)),
+    linear-gradient(var(--melanzana-testo), var(--melanzana-testo)),
+    radial-gradient(circle closest-side, var(--foglio) 0 calc(100% - 2px), var(--melanzana-testo) calc(100% - 1.5px) 100%);
+  background-size: 12px 2px, 2px 12px, 100% 100%;
+  background-position: center;
+  background-repeat: no-repeat;
+  color: var(--su-melanzana);
+  font-size: 14px;
+  line-height: 1;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  touch-action: manipulation;
+}
+.riga-prodotto > .piu-lista.in-lista { background-image: none; background-color: var(--melanzana); }
+/* in lista con un pezzo: la spunta disegnata come nei risultati della Lista (.r-stato), non il carattere «✓», che il
+   carattere dell'app non ha: il primo «✓» della pagina faceva cercare al browser un carattere di sistema, circa 10 ms di
+   layout in più all'apertura su Android. Con più pezzi il numero resta testo (le cifre sono nel carattere dell'app). */
+.riga-prodotto > .piu-lista.in-lista:empty::after {
+  content: "";
+  width: 18px;
+  height: 18px;
+  background: var(--su-melanzana);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5.5 12.5l4 4L18.5 7.5'/%3E%3C/svg%3E") center / 18px no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5.5 12.5l4 4L18.5 7.5'/%3E%3C/svg%3E") center / 18px no-repeat;
+}
+.riga-prodotto > .piu-lista:active { transform: scale(0.92); }
+
+/* ---------- in negozio ---------- */
+main.vista.negozio { padding-bottom: calc(40px + env(safe-area-inset-bottom, 0px)); }
+.contenuto-negozio { gap: var(--s4); }
+.conto-negozio { display: inline-flex; align-items: center; min-height: 32px; padding: 0 12px; border-radius: var(--r-pillola); background: var(--melanzana-tenue); color: var(--melanzana-testo); font-size: 15px; font-weight: 780; font-variant-numeric: tabular-nums; }
+.progresso { gap: 10px; }
+.progresso-cifre { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.progresso-frase { font-size: 20px; line-height: 26px; color: var(--inchiostro-2); }
+.progresso-frase b { color: var(--inchiostro); font-weight: 800; }
+.progresso .avanzamento { width: 100%; height: 10px; border-radius: 5px; }
+.progresso-altro:empty { display: none; }
+.progresso-altro b { color: var(--inchiostro); }
+.progresso-scelte { display: flex; flex-wrap: wrap; gap: 8px; }
+.gettone.schermo[aria-pressed="false"] { color: var(--inchiostro-2); }
+.reparto-negozio > .sezione-titolo, .carrello > .sezione-titolo {
+  position: sticky;
+  top: calc(var(--barra-h) + env(safe-area-inset-top, 0px));
+  z-index: 5;
+  margin: 0 calc(-1 * var(--margine-d)) 0 calc(-1 * var(--margine));
+  padding: 10px var(--margine-d) 8px var(--margine);
+  background: var(--carta);
+}
+.carrello > .sezione-titolo { align-items: center; }
+.carrello .titolo-con-disco svg.icona { width: 18px; height: 18px; }
+.carrello-apri { align-self: flex-start; }
+.n-voce {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) 44px;
+  align-items: center;
+  column-gap: 12px;
+  width: 100%;
+  min-height: 76px;
+  padding: 10px 12px 10px 12px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.n-voce:active { background: var(--foglio-3); }
+.n-nome { font-size: 18px; line-height: 24px; font-weight: 680; overflow-wrap: anywhere; }
+.n-dettagli { font-size: 14px; line-height: 19px; color: var(--inchiostro-2); }
+.n-chi { color: var(--inchiostro); font-weight: 720; }
+/* la spunta: un cerchio a destra (dove arriva il pollice); presa, prende il colore di chi l'ha presa */
+.n-spunta { position: relative; justify-self: center; width: 36px; height: 36px; border-radius: 50%; box-shadow: inset 0 0 0 2.5px var(--bordo-campo); transition: background 90ms linear, box-shadow 90ms linear; }
+.n-spunta.presa { box-shadow: none; background: var(--melanzana); }
+.n-spunta.presa.lui { background: var(--lui); }
+.n-spunta.presa.lei { background: var(--lei); }
+.n-spunta.presa::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--su-melanzana);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5.5 12.5l4 4L18.5 7.5'/%3E%3C/svg%3E") center / 22px no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5.5 12.5l4 4L18.5 7.5'/%3E%3C/svg%3E") center / 22px no-repeat;
+}
+.n-spunta.presa.lui::after { background: var(--su-lui); }
+.n-spunta.presa.lei::after { background: var(--su-lei); }
+.voce-negozio.presa .n-nome { color: var(--inchiostro-2); text-decoration: line-through; text-decoration-thickness: 2px; }
+.voce-negozio.presa .n-foto { opacity: 0.6; }
+.voce-negozio.appena-presa { animation: evidenzia 1.8s ease-out; }
+.tutto-preso { align-items: flex-start; }
+.negozio-fondo { margin-top: var(--s2); }
 
 /* ---------- movimento ---------- */
 @keyframes sali { from { transform: translateY(100%); } to { transform: translateY(0); } }

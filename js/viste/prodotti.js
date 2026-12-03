@@ -3,12 +3,14 @@
 // Un solo foglio del prodotto, da qualunque parte lo si apra (Prodotti, scontrino, Statistiche).
 // Velocità: righe riusate con una firma, sezioni con content-visibility, foto caricate da un IntersectionObserver,
 // e la pagina che si aggiorna sul posto (contenitore, sezioni e righe restano nel documento: cambia solo il necessario).
+// La lista della spesa (3.1): il «+» sull'angolo della foto di ogni riga e, in cima al foglio, la voce del prodotto in lista.
 
 import { h, icona, sceltaChi, segmenti, apriFoglio, messaggio, bottone, gettone, riconcilia } from '../dom.js';
 import { nomeLeggibile } from '../modello.js';
-import { formatEuro, cent, formatQuantita } from '../util.js';
+import { formatEuro, cent, formatQuantita, idCasuale } from '../util.js';
 import * as O from '../offerte.js';
-import { opzioniChi, vuoto, nostriProdotti, inizialiDi, dettagliAlimentari, diChi, giornoMese } from './comuni.js';
+import * as L from '../lista.js';
+import { opzioniChi, vuoto, nostriProdotti, inizialiDi, dettagliAlimentari, diChi, giornoMese, contatore } from './comuni.js';
 
 const NB = ' '; // spazio che non va a capo
 const SITO = /^https:\/\/www\.lidl\.it\//;
@@ -45,7 +47,88 @@ function fotoEverli(ctx, n) {
   const f = ctx.dati.foto?.[n.chiave];
   return f && fotoValida(f.url || '') ? f : null;
 }
-const fotoDi = (ctx, r) => r.lidl?.immagine || fotoEverli(ctx, r.nostro)?.url || null;
+export const fotoDi = (ctx, r) => r.lidl?.immagine || fotoEverli(ctx, r.nostro)?.url || null;
+
+// ---------- la lista della spesa (lista.json): il «+» delle righe e la parte del foglio ----------
+
+const ioDi = (ctx) => (ctx.config?.chi === 'lui' || ctx.config?.chi === 'lei' ? ctx.config.chi : null);
+const adesso = (ctx) => oraDi(ctx).toISOString();
+let listaAttuale = new Map(); // le voci ancora da prendere, per chiave: le righe riusate guardano qui
+
+/**
+ * Aggiunge alla lista il prodotto di una riga e lo dice, con «Annulla». Restituisce la voce (per aggiornare il foglio).
+ * «Annulla» toglie solo questa aggiunta (ids: il suo id): se intanto l'altro telefono ha aggiunto lo stesso prodotto e
+ * GitHub le ha unite, la sua resta.
+ */
+export function aggiungiRigaAllaLista(ctx, r, { quantita = 1, silenzioso = false } = {}) {
+  const voce = L.nuovaVoce({ id: idCasuale(), riga: r, quantita, da: ioDi(ctx), il: adesso(ctx) });
+  ctx.modifica('aggiungiVoce', { voce });
+  if (!silenzioso) messaggio(`${voce.nome} in lista`, 'ok', 4000, { testo: 'Annulla', fai: () => ctx.modifica('togliVoce', { id: voce.id, ids: [voce.id], il: adesso(ctx) }) });
+  return voce;
+}
+
+/** La lista di adesso (la copia con la coda), per «Togli dalla lista»: tutti gli id che il telefono conosce. */
+const vociAdesso = (ctx) => (ctx.archivio?.vistaDi ? ctx.archivio.vistaDi('lista.json') : ctx.dati.lista)?.voci || ctx.dati.lista?.voci || [];
+
+/**
+ * Il «+» sull'angolo della foto: un nodo solo (il segno lo disegna il CSS), senza un ascoltatore suo: il tocco lo prende
+ * la pagina (toccoPiu), una volta per tutte le righe. Fuori lista mostra il «+», in lista la spunta o la quantità. Nasce
+ * solo sulle righe vicine alla vista (completaRiga). La spunta non è il carattere «✓»: il carattere dell'app non ce l'ha,
+ * e il primo «✓» della pagina faceva cercare al browser un carattere di sistema (circa 10 ms di layout su Android).
+ */
+function bottoneLista(r, v) {
+  const nome = nomeRiga(r);
+  return h('button', {
+    type: 'button', class: `piu-lista${v ? ' in-lista' : ''}`,
+    'aria-label': v ? `${nome} è nella lista${v.quantita > 1 ? `, ${v.quantita}` : ''}: apri` : `Aggiungi ${nome} alla lista`,
+  }, v?.quantita > 1 ? String(v.quantita) : null);
+}
+
+/**
+ * Il tocco su un «+» (ascoltato dalla pagina di Prodotti): fuori lista aggiunge (la spunta si vede subito, il salvataggio
+ * parte dopo il fotogramma); in lista apre il foglio del prodotto. La riga è quella dell'ultimo disegno (righeFatte).
+ */
+function toccoPiu(e) {
+  const b = e.target.closest?.('.piu-lista');
+  const r = b && righeFatte.get(b.parentElement?.dataset.chiave)?.r;
+  if (!r || !ctxAttuale) return;
+  if (b.classList.contains('in-lista')) { apriProdotto(ctxAttuale, r); return; }
+  b.classList.add('in-lista'); // la spunta la disegna il CSS
+  b.setAttribute('aria-label', `${nomeRiga(r)} è nella lista: apri`);
+  requestAnimationFrame(() => setTimeout(() => aggiungiRigaAllaLista(ctxAttuale, r), 0));
+}
+
+/** Nel foglio del prodotto, in alto: «Aggiungi alla lista», oppure la quantità in lista, la nota per la spesa e «Togli». */
+function sezioneLista(ctx, r) {
+  const box = h('section', { class: 'foglio-sezione nella-lista', 'aria-label': 'Lista della spesa' });
+  const mostra = (v) => {
+    const c = attuale(ctx);
+    box.classList.toggle('con-voce', Boolean(v));
+    if (!v) {
+      box.replaceChildren(bottone('Aggiungi alla lista', () => mostra(aggiungiRigaAllaLista(attuale(ctx), r, { silenzioso: true })), { tipo: 'primario', icona: 'lista', classe: 'largo' }));
+      return;
+    }
+    const nota = h('input', {
+      id: 'nota-lista', type: 'text', value: v.nota || '', maxlength: '120', autocomplete: 'off', placeholder: 'Per esempio: quello da 1 litro', 'data-fuoco': 'no',
+      onChange: (e) => attuale(ctx).modifica('modificaVoce', { id: v.id, campi: { nota: e.target.value }, il: adesso(ctx) }),
+    });
+    box.replaceChildren(
+      h('div', { class: 'nella-lista-riga' },
+        h('p', { class: 'nella-lista-titolo' }, icona('lista'), h('span', {}, 'Nella lista')),
+        contatore({ valore: v.quantita || 1, etichetta: `Quanti ${nomeRiga(r)} nella lista`, onCambia: (q) => attuale(ctx).modifica('modificaVoce', { id: v.id, campi: { quantita: q }, il: adesso(ctx) }) })),
+      h('div', { class: 'campo' }, h('label', { for: 'nota-lista' }, 'Nota per la spesa'), nota),
+      h('div', { class: 'nella-lista-piede' },
+        h('p', { class: 'nota-piccola' }, v.aggiunta?.da ? `Aggiunto da ${c.nome(v.aggiunta.da)}${L.giornoSicuro(v.aggiunta.il) ? `, ${giornoMese(L.giornoSicuro(v.aggiunta.il))}` : ''}.` : 'Lo vedete tutti e due.'),
+        bottone('Togli dalla lista', () => {
+          const x = attuale(ctx);
+          x.modifica('togliVoce', { id: v.id, ids: L.idsDellaVoce(v, vociAdesso(x)), il: adesso(ctx) });
+          messaggio(`${v.nome}: tolto dalla lista`, 'ok');
+          mostra(null);
+        }, { tipo: 'testo' })));
+  };
+  mostra(L.voceDellaRiga(r, L.vociPerChiave(ctx.dati.lista?.voci || [])));
+  return box;
+}
 
 /** Salva di chi è: la regola dello scontrino, oppure la scelta sul prodotto Lidl non ancora comprato (null la toglie). */
 function salvaChi(ctx, r, chi) {
@@ -57,26 +140,35 @@ const nomeRiga = (r) => (r.lidl ? r.lidl.nome : r.nostro.nome);
 
 // ---------- foto: si scaricano solo quando stanno per comparire ----------
 
-// un osservatore solo: le righe riusate restano osservate (anche fuori dal documento) finché la loro foto non arriva
+// un osservatore solo: le righe riusate restano osservate (anche fuori dal documento) finché non stanno per comparire.
+// Osserva le foto (altrove) e, in Prodotti, le righe ancora da completare: quando una riga si avvicina (600 px), riceve
+// il suo «+» e la sua foto (vedi completaRiga)
 let osservatore = null;
 function osservaFoto() {
   if (osservatore || typeof IntersectionObserver !== 'function') return;
   osservatore = new IntersectionObserver((voci) => {
     for (const v of voci) {
       if (!v.isIntersecting) continue;
-      v.target.src = v.target.dataset.src;
-      osservatore.unobserve(v.target);
+      const t = v.target;
+      osservatore.unobserve(t);
+      if (t.tagName === 'LI') completaRiga(t);
+      else t.src = t.dataset.src;
     }
   }, { rootMargin: '600px 0px' });
 }
 
-/** Una riga che non serve più: le sue foto ancora da scaricare non si osservano più. */
+/** Una riga che non serve più: né lei né le sue foto ancora da scaricare si osservano più. */
 function lasciaFoto(el) {
-  if (osservatore) for (const img of el.querySelectorAll('img[data-src]:not([src])')) osservatore.unobserve(img);
+  if (!osservatore) return;
+  osservatore.unobserve(el);
+  for (const img of el.querySelectorAll('img[data-src]:not([src])')) osservatore.unobserve(img);
 }
 
-/** La foto: un nodo solo (img), oppure il riquadro vuoto con la borsa disegnata dal CSS. */
-export function foto(url, classe = 'foto', grande = false) {
+/**
+ * La foto: un nodo solo (img), oppure il riquadro vuoto con la borsa disegnata dal CSS. osserva: false per le righe di
+ * Prodotti ancora da completare (le osserva la riga, che carica le sue foto quando sta per comparire).
+ */
+export function foto(url, classe = 'foto', grande = false, osserva = true) {
   if (!fotoValida(url)) return h('span', { class: `${classe} vuota`, 'aria-hidden': 'true' });
   const rinvio = !grande && osservatore;
   const img = h('img', {
@@ -85,7 +177,7 @@ export function foto(url, classe = 'foto', grande = false) {
     width: grande ? '88' : '56', height: grande ? '88' : '56',
     onError: (e) => e.target.replaceWith(h('span', { class: `${classe} vuota`, 'aria-hidden': 'true' })),
   });
-  if (rinvio) osservatore.observe(img);
+  if (rinvio && osserva) osservatore.observe(img);
   return img;
 }
 
@@ -147,8 +239,10 @@ const attuale = (ctx) => ctxAttuale || ctx;
  * Una riga: foto (alta due fasce), nome e dettagli, prezzo a destra; sotto, quando e se lo comprate.
  * I tre dischi stanno sopra al pulsante della riga (fratelli, non annidati), in basso a destra, sempre nella stessa colonna.
  * 12-15 nodi per riga (prima 15-20).
+ * completa: con il «+» (e la foto osservata da sola). Le righe lontane dalla vista nascono senza: il «+» arriva quando la
+ * riga sta per comparire (completaRiga), così all'apertura non si costruiscono e non si impaginano centinaia di pulsanti.
  */
-function rigaProdotto(ctx, r, ora) {
+function rigaProdotto(ctx, r, ora, voce = L.voceDellaRiga(r, listaAttuale), completa = true) {
   const p = r.lidl, n = r.nostro;
   const dettagli = p ? [p.marca, p.confezione, p.unitario].filter(Boolean).map(unito).join(' · ') : `${n.chiave}`;
   const info = [];
@@ -158,7 +252,7 @@ function rigaProdotto(ctx, r, ora) {
   if (r.nuovo) info.push(' ', h('span', { class: 'etichetta attenzione' }, 'da assegnare'));
   const sconto = p ? O.sconto(p) : 0;
   const apri = h('button', { type: 'button', class: 'riga-apri', onClick: () => apriProdotto(attuale(ctx), r) },
-    foto(fotoDi(ctx, r)),
+    foto(fotoDi(ctx, r), 'foto', false, completa),
     sconto ? h('span', { class: 'etichetta sconto' }, `−${sconto}%`) : null,
     h('span', { class: 'p-testo' }, h('span', { class: 'p-nome' }, nomeRiga(r)), h('span', { class: `p-meta${p ? '' : ' cassa'}` }, dettagli)),
     p ? prezzoRiga(p) : null,
@@ -167,42 +261,70 @@ function rigaProdotto(ctx, r, ora) {
     opzioni: opzioniChi(ctx, { brevi: true }), valore: r.chi, etichetta: `Di chi è ${nomeRiga(r)}`, daScegliere: r.nuovo,
     onCambia: (chi) => salvaChi(attuale(ctx), r, chi),
   });
-  return h('li', { class: `riga-prodotto${r.nuovo ? ' nuovo' : ''}`, dataset: { chiave: r.chiave } }, apri, scelta);
+  return h('li', { class: `riga-prodotto${r.nuovo ? ' nuovo' : ''}`, dataset: { chiave: r.chiave } }, apri, completa ? bottoneLista(r, voce) : null, scelta);
 }
 
 // ---------- righe riusate ----------
 
-const righeFatte = new Map(); // chiave -> { firma, el }
+const righeFatte = new Map(); // chiave -> { firma, el, r, q, completa }
+// le prime righe dell'elenco (quelle che si vedono aprendo la pagina o una ricerca) hanno il «+» subito: niente compare
+// dopo il primo fotogramma. Le altre lo ricevono dall'osservatore, 600 px prima di comparire
+const SUBITO = 12;
 
-function firmaRiga(ctx, r, ora) {
+/** Dà il «+» (e la foto) a una riga nata senza: la voce in lista è quella di adesso. */
+function completaRiga(li) {
+  const fatta = righeFatte.get(li.dataset.chiave);
+  if (!fatta || fatta.el !== li || fatta.completa) return;
+  fatta.completa = true;
+  osservatore?.unobserve(li);
+  for (const img of li.querySelectorAll('img[data-src]:not([src])')) img.src = img.dataset.src;
+  li.firstElementChild.after(bottoneLista(fatta.r, L.voceDellaRiga(fatta.r, listaAttuale)));
+}
+
+/** q: quanti di questa riga sono in lista (0: non c'è): la riga si rifà se cambia in lista. */
+function firmaRiga(ctx, r, ora, q) {
   const p = r.lidl, n = r.nostro;
   return JSON.stringify([
     r.chi, r.nuovo, r.categoria, r.simile?.nome, r.legame, fotoDi(ctx, r),
     p && [p.id, p.nome, p.marca, p.prezzo, p.lidlPlus, p.confezione, p.unitario, p.immagine, O.quando(p, ora), O.stato(p, ora)],
     n && [n.chiave, n.nome, n.volte, n.cents],
     ctx.nome('lui'), ctx.nome('lei'),
+    q,
   ]);
 }
 
-// il fuoco stava su una riga che si è rifatta (un disco appena toccato): torna sullo stesso punto della riga nuova
-let fuocoDaRiportare = null; // { el, disco } (disco: indice del disco, -1 per il pulsante della riga)
+// il fuoco stava su una riga che si è rifatta (un disco o il «+» appena toccati): torna sullo stesso punto della riga nuova
+let fuocoDaRiportare = null; // { el, disco, piu } (disco: indice del disco, -1 per il pulsante della riga; piu: il «+»)
 
-function rigaRiusata(ctx, r, ora) {
+/** posizione: il posto della riga nell'elenco di adesso (le prime SUBITO hanno il «+» subito). */
+function rigaRiusata(ctx, r, ora, posizione = 0) {
   const fatta = righeFatte.get(r.chiave);
-  // la stessa riga dei dati di prima (righeDi non ha ricalcolato niente): la firma sarebbe la stessa
-  if (fatta && fatta.r === r) return fatta.el;
-  const firma = firmaRiga(ctx, r, ora);
-  if (fatta && fatta.firma === firma) {
-    fatta.r = r;
+  const subito = posizione < SUBITO || !osservatore;
+  // la stessa riga dei dati di prima (righeDi non ha ricalcolato niente) e la stessa voce in lista: la firma sarebbe la stessa.
+  // La lista non entra nelle righe (righeDi non si rifà per lei): la sua parte si guarda a parte, una volta per riga
+  const voce = L.voceDellaRiga(r, listaAttuale);
+  const q = voce?.quantita || 0;
+  if (fatta && fatta.r === r && fatta.q === q) {
+    if (subito) completaRiga(fatta.el);
     return fatta.el;
   }
-  const el = rigaProdotto(ctx, r, ora);
+  const firma = firmaRiga(ctx, r, ora, q);
+  if (fatta && fatta.firma === firma) {
+    fatta.r = r;
+    fatta.q = q;
+    if (subito) completaRiga(fatta.el);
+    return fatta.el;
+  }
+  // rifatta: completa se lo era (il fuoco può tornare sul suo «+») o se è tra le prime
+  const completa = subito || Boolean(fatta?.completa);
+  const el = rigaProdotto(ctx, r, ora, voce, completa);
   if (fatta) {
     lasciaFoto(fatta.el);
     const a = document.activeElement;
-    if (a && a !== document.body && fatta.el.contains(a)) fuocoDaRiportare = { el, disco: [...fatta.el.querySelectorAll('[role=radio]')].indexOf(a) };
+    if (a && a !== document.body && fatta.el.contains(a)) fuocoDaRiportare = { el, disco: [...fatta.el.querySelectorAll('[role=radio]')].indexOf(a), piu: a.classList.contains('piu-lista') };
   }
-  righeFatte.set(r.chiave, { firma, el, r });
+  righeFatte.set(r.chiave, { firma, el, r, q, completa });
+  if (!completa) osservatore.observe(el);
   return el;
 }
 
@@ -210,7 +332,7 @@ function riportaFuoco() {
   const f = fuocoDaRiportare;
   fuocoDaRiportare = null;
   if (!f || !f.el.isConnected) return;
-  const dove = f.disco >= 0 ? f.el.querySelectorAll('[role=radio]')[f.disco] : f.el.querySelector('.riga-apri');
+  const dove = f.piu ? f.el.querySelector('.piu-lista') : f.disco >= 0 ? f.el.querySelectorAll('[role=radio]')[f.disco] : f.el.querySelector('.riga-apri');
   dove?.focus({ preventScroll: true });
 }
 
@@ -243,7 +365,8 @@ function ricordaAltezza(sezione) {
   altezze.observe(sezione);
 }
 
-function sezioneDi(ctx, s, ora) {
+/** contatore: { n } le righe dell'elenco contate sezione dopo sezione (le prime SUBITO hanno il «+» subito). */
+function sezioneDi(ctx, s, ora, contatore = { n: 0 }) {
   let x = pagina.sezioni.get(s.categoria);
   if (!x) {
     const conta = h('span', { class: 'conta' });
@@ -258,7 +381,7 @@ function sezioneDi(ctx, s, ora) {
   }
   const n = String(s.righe.length);
   if (x.conta.textContent !== n) x.conta.textContent = n;
-  riconcilia(x.ul, s.righe.map((r) => rigaRiusata(ctx, r, ora)));
+  riconcilia(x.ul, s.righe.map((r) => rigaRiusata(ctx, r, ora, contatore.n++)));
   return x.el;
 }
 
@@ -266,6 +389,7 @@ export function vistaProdotti(ctx) {
   const { ui, dati } = ctx;
   const ora = oraDi(ctx);
   ctxAttuale = ctx;
+  listaAttuale = L.vociPerChiave(dati.lista?.voci || []);
   osservaFoto();
   const giro = ++giri;
   const righe = righeDi(ctx, ora);
@@ -292,7 +416,11 @@ export function vistaProdotti(ctx) {
 
   // i risultati stanno in un riquadro loro: la ricerca aggiorna solo quelli, e il campo resta lo stesso
   // (ricrearlo mentre si scrive farebbe perdere i tasti, e su iPhone chiuderebbe la tastiera)
-  pagina ??= { el: h('div', { class: 'contenuto-prodotti' }), risultati: h('div', { class: 'prodotti-risultati' }), sezioni: new Map() };
+  if (!pagina) {
+    pagina = { el: h('div', { class: 'contenuto-prodotti' }), risultati: h('div', { class: 'prodotti-risultati' }), sezioni: new Map() };
+    // il «+» di tutte le righe: un ascoltatore solo, sulla pagina che resta (629 righe, 629 ascoltatori in meno)
+    pagina.risultati.addEventListener('click', toccoPiu);
+  }
   let aggiornaRisultati = () => {};
 
   // la ricerca: la lente, il campo e (solo se c'è testo) «Cancella la ricerca», che rimette il fuoco nel campo
@@ -371,7 +499,8 @@ export function vistaProdotti(ctx) {
     if (nuovi) nuovi.hidden = ui.prodottiFiltro === 'nessuno' || Boolean(cerca);
     const filtrate = O.filtraRighe(righe, { filtro: ui.prodottiFiltro, categoria: ui.prodottiCategoria, cerca: ui.prodottiCerca, soloSconti: ui.prodottiSconti });
     const sezioni = O.sezioniPerCategoria(filtrate, ora);
-    riconcilia(pagina.risultati, sezioni.length ? sezioni.map((s) => sezioneDi(ctx, s, ora)) : [vuoto('Nessun prodotto', cerca && dati.lidl
+    const contatore = { n: 0 };
+    riconcilia(pagina.risultati, sezioni.length ? sezioni.map((s) => sezioneDi(ctx, s, ora, contatore)) : [vuoto('Nessun prodotto', cerca && dati.lidl
       ? 'Non l\'avete mai comprato e non è passato dal sito Lidl, che pubblica le offerte di questi giorni e una parte dell\'assortimento fisso. Quello che compare sul sito poi resta qui.'
       : 'Prova un\'altra parola o togli un filtro.', filtriAccesi ? bottone('Togli i filtri', () => {
       ui.prodottiFiltro = 'tutti'; ui.prodottiCategoria = ''; ui.prodottiSconti = false; ctx.ridisegna();
@@ -499,6 +628,7 @@ export function apriProdotto(ctx, r, { scontrino = null } = {}) {
 
       return [
         testa,
+        sezioneLista(ctx, r),
         sempre,
         soloQui,
         dettagliAlimentari(ctx, { chiave: n?.chiave, id: p?.id }),

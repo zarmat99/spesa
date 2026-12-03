@@ -8,6 +8,8 @@ import { preparaTooltip, nascondiTip } from './grafici.js';
 import { rottaDa, disegnaPagina, seguiScorrimento, testata } from './guscio.js';
 import { vistaIngresso } from './viste/ingresso.js';
 import { vuoto } from './viste/comuni.js';
+import { spesaInCorso, spegniSchermo } from './viste/lista.js';
+import { listaNormale } from './modifiche-lista.js';
 import * as accesso from './accesso.js';
 import { VERSIONE } from './versione.js';
 
@@ -29,6 +31,8 @@ const app = {
   ingresso: false, // la pagina d'ingresso è già in vista (non si rifà: si perderebbe quello che si sta scrivendo)
   motivo: null, // perché si è tornati all'ingresso: 'chiave' se GitHub ha rifiutato la chiave
   firma: null, // i dati dell'ultimo disegno: se dopo un salvataggio sono gli stessi, si rifà solo la testata
+  senzaRete: false, // l'ultimo disegno era senza rete (in negozio la pagina lo dice: se cambia, si rifà)
+  erroreDetto: null, // l'errore di salvataggio già detto in rosso: lo stesso, ripetuto a ogni tentativo, non si ridice
 };
 
 const QUIETE = 4000; // dopo un salvataggio «Salvato» resta scritto per 4 s; poi, se va tutto bene, solo l'icona
@@ -55,6 +59,9 @@ function datiCorrenti() {
     lidlStorico: v.get('storico-lidl.json')?.prodotti || [], // la spesa vista sul sito nelle settimane passate
     foto: v.get('foto-prodotti.json')?.foto || {}, // foto dei prodotti degli scontrini (dal negozio Lidl su Everli)
     alimentari: v.get('alimentari.json') || null, // valori nutrizionali, allergeni, ingredienti (Open Food Facts e tabella Ciqual)
+    // la lista della spesa (3.1): non c'è finché non si aggiunge la prima voce. Letta con tolleranza: una voce scritta male
+    // (a mano, o rovinata) si salta invece di rompere le pagine
+    lista: v.get('lista.json') ? listaNormale(v.get('lista.json')) : null,
   };
 }
 
@@ -97,6 +104,11 @@ async function scollega() {
   location.reload();
 }
 
+/** Senza rete adesso (l'ultimo salvataggio non è partito per la rete): in negozio la scheda lo dice. */
+const senzaReteOra = () => app.stato === 'errore' && app.archivio?.ultimoErrore?.tipo === 'rete';
+/** In negozio la pagina dice se manca la rete: quando cambia, si rifà la pagina e non solo la testata. */
+const reteCambiata = () => rottaDa(location.hash).nome === 'negozio' && senzaReteOra() !== app.senzaRete;
+
 function contesto() {
   const dati = datiCorrenti();
   if (app.archivio) {
@@ -110,6 +122,8 @@ function contesto() {
     archivio: app.archivio,
     config: app.config,
     versione: VERSIONE,
+    // in negozio: «Senza rete: le spunte restano sul telefono e partono quando torna»
+    senzaRete: senzaReteOra(),
     ora: () => new Date(),
     nome: (chi) => {
       if (chi === 'diviso') return 'Diviso';
@@ -175,7 +189,7 @@ function ricordaDaDove() {
 
 // i file che l'app scrive (piccoli): per sapere se i dati sono cambiati si confronta il contenuto; gli altri (offerte,
 // storico, foto, valori alimentari: li scrive GitHub Actions) bastano i loro sha
-const SCRITTI = /^(impostazioni|regole|catalogo|pagamenti|scontrini-[\w-]+)\.json$/;
+const SCRITTI = /^(impostazioni|regole|catalogo|pagamenti|lista|scontrini-[\w-]+)\.json$/;
 function firmaDati() {
   if (!app.archivio) return null;
   const parti = [];
@@ -226,6 +240,7 @@ export function disegna() {
   app.rottaPrecedente = location.hash;
   app.firma = firmaDati();
   app.giorno = giornoDi();
+  app.senzaRete = senzaReteOra();
 }
 
 // il giorno dell'ultimo disegno: le pagine dicono «oggi», «Fino a lun 1 dic», i giorni alla scadenza della chiave.
@@ -234,10 +249,14 @@ const giornoDi = (d = new Date()) => `${d.getFullYear()}-${d.getMonth() + 1}-${d
 /** La pagina disegnata vale ancora: stessi dati e stesso giorno (allora basta rifare la testata). */
 const paginaValida = () => firmaDati() === app.firma && giornoDi() === app.giorno;
 
-/** Ridisegna solo la testata (lo stato del salvataggio). false se non c'è. */
+/**
+ * Ridisegna solo la testata (lo stato del salvataggio). false se non c'è. Col dito (o il mouse) giù aspetta la fine del
+ * tocco: la X del negozio o la freccia rifatte sotto il puntatore perderebbero il clic.
+ */
 function rifaiTestata() {
   const vecchia = radice()?.querySelector('header.barra');
   if (!vecchia || !app.config || !app.archivio) return false;
+  if (premutoDaPoco()) { dopoIlToccoUnaVolta('testata', rifaiTestata); return true; }
   vecchia.replaceWith(testata(rottaDa(location.hash), contesto(), statoAttuale()));
   return true;
 }
@@ -250,22 +269,56 @@ const SI_SCRIVE = 'textarea, input:not([type]), input[type="text"], input[type="
  * Ridisegno chiesto da un evento in sottofondo (modifica, salvataggio, aggiornamento, una lettura finita):
  * se si sta scrivendo in un campo della pagina, aggiorno solo la testata e ridisegno quando il campo lascia il fuoco
  * (o al prossimo disegno intero, che azzera il rinvio: anche se il campo sparisce senza perdere il fuoco).
+ * Un campo che il ridisegno lascia com'è (data-resta: «Aggiungi alla lista…», lo stesso nodo da un disegno all'altro)
+ * non ferma niente: la pagina sotto si rifà (la voce appena aggiunta compare) e il campo non perde niente.
  */
 function disegnaDaEvento() {
+  // il dito (o il mouse) è giù: il ridisegno in sottofondo aspetta la fine del tocco. Rifatto sotto il puntatore, il nodo
+  // premuto sarebbe un altro, e con il mouse il clic andrebbe perso (con il dito no: vale il punto in cui si alza)
+  if (premutoDaPoco()) { dopoIlToccoUnaVolta('pagina', disegnaDaEvento); return; }
   const attivo = document.activeElement;
-  if (attivo && radice().contains(attivo) && attivo.matches(SI_SCRIVE)) {
+  if (attivo && radice().contains(attivo) && attivo.matches(SI_SCRIVE) && !attivo.closest('[data-resta]')) {
     rifaiTestata();
     if (!app.rinviato) {
       app.rinviato = true;
       attivo.addEventListener('blur', () => {
         if (!app.rinviato) return; // nel frattempo c'è stato un disegno intero
-        app.rinviato = false;
-        setTimeout(disegna, 0);
+        dopoIlTocco(() => {
+          if (!app.rinviato) return; // il tocco ha già fatto un disegno intero (per esempio una voce della barra)
+          app.rinviato = false;
+          disegna();
+        });
       }, { once: true });
     }
     return;
   }
   disegna();
+}
+
+// Il campo perde il fuoco perché si tocca altrove (una voce della barra, un pulsante): il ridisegno rimandato aspetta la
+// fine del tocco. Fatto tra la pressione e il rilascio, rifarebbe il nodo sotto il dito e il tocco andrebbe perso.
+let premutoOra = false;
+let premutoDal = 0;
+for (const [tipo, giu] of [['pointerdown', true], ['pointerup', false], ['pointercancel', false]]) {
+  document.addEventListener(tipo, () => { premutoOra = giu; if (giu) premutoDal = Date.now(); }, { capture: true, passive: true });
+}
+// giù da più di 5 s vuol dire un rilascio perso (il mouse lasciato fuori dalla finestra): i ridisegni non restano fermi
+const premutoDaPoco = () => premutoOra && Date.now() - premutoDal < 5000;
+function dopoIlTocco(f) {
+  if (!premutoDaPoco()) { setTimeout(f, 0); return; }
+  let fatto = false;
+  const vai = () => { if (!fatto) { fatto = true; setTimeout(f, 0); } };
+  // dopo il click (la sua azione è già partita); se il click non arriva (il dito si è spostato, il tocco è diventato
+  // uno scorrimento), comunque poco dopo: il ridisegno rimandato non resta mai fermo
+  document.addEventListener('click', vai, { capture: true, once: true });
+  setTimeout(vai, 600);
+}
+/** Come dopoIlTocco, ma una volta sola per tipo (tanti eventi durante lo stesso tocco: un ridisegno solo dopo). */
+const inAttesaDelTocco = new Set();
+function dopoIlToccoUnaVolta(tipo, f) {
+  if (inAttesaDelTocco.has(tipo)) return;
+  inAttesaDelTocco.add(tipo);
+  dopoIlTocco(() => { inAttesaDelTocco.delete(tipo); f(); });
 }
 
 // ---------- ingresso (logica di Casa) ----------
@@ -277,6 +330,9 @@ function disegnaDaEvento() {
 async function mostraIngresso() {
   if (app.ingresso) return;
   app.ingresso = true;
+  // anche arrivando dal negozio (chiave rifiutata): lo schermo si spegne come sempre, ma la spesa resta in corso (dopo la
+  // password si torna in negozio)
+  spegniSchermo();
   chiudiFoglio();
   document.body.classList.add('senza-nav');
   document.title = 'Spesa';
@@ -296,18 +352,24 @@ async function mostraIngresso() {
   window.scrollTo(0, 0);
 }
 
-/** Entrata riuscita (password giusta o spesa appena configurata): la chiave resta su questo telefono. */
+/**
+ * Entrata riuscita (password giusta o spesa appena configurata): la chiave resta su questo telefono. Se la chiave era
+ * scaduta durante una spesa (da meno di 3 ore), si torna in negozio, con la Lista prima nella cronologia.
+ */
 async function collegaNuovo(config) {
   const completa = { ...config, chi: leggiChi() };
   salvaConfig(completa);
   app.ingresso = false;
   app.motivo = null;
-  location.hash = '#/';
+  if (spesaInCorso()) riprendiLaSpesa(); else location.hash = '#/';
   await avviaArchivio(completa);
 }
 
 /** Come in Casa: chiave non valida (401) o che non vede più i dati (404) -> si torna alla password, dicendo perché. */
 function tornaAllIngresso() {
+  // un 401 in negozio: lo schermo non resta acceso sulla pagina d'ingresso; la spesa resta in corso (dopo la password si
+  // torna in negozio)
+  spegniSchermo();
   dimenticaChiave();
   app.config = null;
   app.archivio = null;
@@ -346,7 +408,7 @@ async function aggiornaDaGitHub(avvisa = false) {
       // solo se i dati sono cambiati, e mai mentre si scrive (come per gli eventi dell'archivio): niente campo di ricerca
       // rifatto, niente testo incollato perso. Altrimenti cambia solo lo stato in alto. Il primo caricamento e la
       // pagina d'errore (senza dati) si disegnano sempre.
-      if (primo || !app.archivio?.file.size || !paginaValida()) disegnaDaEvento();
+      if (primo || !app.archivio?.file.size || !paginaValida() || reteCambiata()) disegnaDaEvento();
       else rifaiTestata();
     }
   }
@@ -368,13 +430,18 @@ async function avviaArchivio(config) {
       app.timerSalvato = setTimeout(() => { if (app.stato === 'pronto') rifaiTestata(); }, QUIETE + 100);
     }
     if (ev.tipo === 'salvato' || ev.tipo === 'aggiornato') app.stato = 'pronto';
+    if (ev.tipo === 'salvato') app.erroreDetto = null; // dopo un salvataggio riuscito un errore si dice di nuovo
     if (ev.tipo === 'errore') {
       app.stato = 'errore';
-      if (ev.errore.tipo !== 'rete') messaggio(ev.errore.message, 'errore', 6000);
+      // in rosso una volta: i tentativi dopo (20 s, 40 s, 80 s…) con lo stesso errore no, finché l'errore non cambia
+      // (senza rete lo dice già la scritta in alto)
+      const quale = `${ev.errore.tipo || ''}|${ev.errore.message || ''}`;
+      if (ev.errore.tipo !== 'rete' && app.erroreDetto !== quale) messaggio(ev.errore.message, 'errore', 6000);
+      app.erroreDetto = quale;
     }
     // salvato, aggiornato senza novità, errore: se i dati della pagina sono gli stessi cambia solo lo stato in alto,
     // e si rifà solo la testata (ridisegnare tutto costa 200 ms su iPhone). Le Impostazioni mostrano la coda: si rifanno.
-    if (ev.tipo !== 'modificato' && app.firma && rottaDa(location.hash).nome !== 'impostazioni' && paginaValida() && rifaiTestata()) return;
+    if (ev.tipo !== 'modificato' && app.firma && rottaDa(location.hash).nome !== 'impostazioni' && paginaValida() && !reteCambiata() && rifaiTestata()) return;
     disegnaDaEvento();
   });
   app.caricamento = true;
@@ -384,7 +451,59 @@ async function avviaArchivio(config) {
   await aggiornaDaGitHub(false);
 }
 
+// ---------- la lista della spesa: le novità dell'altro telefono ----------
+
+// Con la Lista aperta un controllo ogni 60 s, in negozio ogni 15 s: l'elenco di dati/ chiesto con If-None-Match (l'ETag della
+// volta prima), che con niente di nuovo torna 304 (GitHub non lo conta nel limite) e non ridisegna niente. Con una novità
+// l'archivio scarica solo i file cambiati ed emette «aggiornato»: l'ascoltatore ridisegna solo se i dati sono cambiati,
+// e mai mentre si scrive. Fermo con la pagina nascosta, senza rete, al primo caricamento e mentre si salva (l'archivio
+// comunque rilegge prima di scrivere). Gli errori si ignorano: li dice già il salvataggio.
+const OGNI = { negozio: 15000, lista: 60000 };
+const controllo = { inCorso: false, ultimo: 0 };
+
+function controllaLista() {
+  const a = app.archivio;
+  if (!a || !app.config || app.caricamento || controllo.inCorso || document.visibilityState !== 'visible') return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  // né mentre si salva, né mentre un altro aggiornamento è in corso (tornando nell'app, al ritorno della rete): l'archivio
+  // ne fa comunque uno alla volta, e quello in corso porta già le novità
+  if (a.inVolo || a.inAggiorna || app.stato === 'salvataggio') return;
+  const ogni = OGNI[rottaDa(location.hash).nome];
+  if (!ogni) return;
+  const ora = Date.now();
+  if (ora - Math.max(a.ultimoAggiornamento?.getTime() || 0, controllo.ultimo) < ogni) return;
+  controllo.inCorso = true;
+  controllo.ultimo = ora;
+  const eraSenzaRete = app.stato === 'errore' && a.ultimoErrore?.tipo === 'rete';
+  // in negozio solo la lista: con poco segnale le offerte cambiate (centinaia di KB) non fermano la spunta dell'altro;
+  // arrivano con l'aggiornamento normale (tornando nell'app, al ritorno della rete, nella Lista)
+  a.aggiorna({ condizionale: true, ...(rottaDa(location.hash).nome === 'negozio' ? { solo: ['lista.json'] } : {}) })
+    .then(() => {
+      // GitHub ha risposto: la rete c'è di nuovo. Quello rimasto in coda parte adesso (non al prossimo tentativo, tra 20 s);
+      // senza niente in coda, in alto non si legge più «Offline»
+      if (!eraSenzaRete || app.archivio !== a) return;
+      if (a.inAttesa) { if (!a.inVolo) a.svuota().catch(() => {}); return; }
+      if (app.stato !== 'errore') return;
+      a.ultimoErrore = null;
+      app.stato = 'pronto';
+      if (reteCambiata()) disegnaDaEvento(); else rifaiTestata();
+    })
+    .catch(() => {})
+    .finally(() => { controllo.inCorso = false; });
+}
+
 // ---------- avvio ----------
+
+/** La spesa ripresa riaprendo l'app: la voce di adesso diventa la Lista, poi si va in negozio (con la Lista come «da dove»). */
+function riprendiLaSpesa() {
+  const base = location.pathname + location.search;
+  try {
+    history.replaceState({ daDove: null }, '', `${base}#/lista`);
+    history.pushState({ daDove: '#/lista' }, '', `${base}#/lista/negozio`);
+  } catch {
+    location.replace('#/lista/negozio'); // senza cronologia: come prima
+  }
+}
 
 async function avvia() {
   preparaTooltip();
@@ -408,11 +527,17 @@ async function avvia() {
     aggiornaDaGitHub(false);
   });
 
+  setInterval(controllaLista, 5000);
+
   const config = leggiConfig();
   if (!config) {
     disegna();
     return;
   }
+  // riaperta senza indirizzo durante una spesa (meno di 3 ore dopo «Comincia la spesa»): si riparte dal negozio. Nella
+  // cronologia la Lista viene prima (come entrando con «Comincia la spesa»): «indietro» porta alla Lista, e la spesa
+  // non è più in corso (il guscio toglie il segno fuori dal negozio), invece di uscire dall'app lasciandolo lì
+  if ((!location.hash || location.hash === '#/') && spesaInCorso()) riprendiLaSpesa();
   await avviaArchivio(config);
 }
 

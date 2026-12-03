@@ -3,11 +3,14 @@
 // sull'ultima versione del file su GitHub, così due telefoni non si pestano i piedi.
 
 import { formatEuro, cent } from './util.js';
+import { OPERAZIONI_LISTA, FILE_LISTA, listaVuota, messaggioLista, preparaLista } from './modifiche-lista.js';
 
 const anno = (s) => (s.data || s.id || '').slice(0, 4) || 'senza-data';
+const dellaLista = (op) => Object.hasOwn(OPERAZIONI_LISTA, op);
 
 /** In quale file va ogni operazione. */
 export function fileDi(op, args) {
+  if (dellaLista(op)) return FILE_LISTA; // la lista della spesa (3.1): dati/lista.json
   switch (op) {
     case 'regola':
     case 'regolaLidl':
@@ -30,6 +33,7 @@ export function fileDi(op, args) {
 
 /** Contenuto di un file che ancora non esiste. */
 export function fileVuoto(nome) {
+  if (nome === FILE_LISTA) return listaVuota();
   if (nome.startsWith('scontrini-')) return { versione: 1, scontrini: [] };
   if (nome === 'regole.json') return { versione: 1, regole: {} };
   if (nome === 'catalogo.json') return { versione: 1, categorie: [], prodotti: {} };
@@ -134,9 +138,25 @@ const OPERAZIONI = {
 };
 
 export function applica(contenuto, op, args) {
-  const f = OPERAZIONI[op];
+  const f = Object.hasOwn(OPERAZIONI, op) ? OPERAZIONI[op] : dellaLista(op) ? OPERAZIONI_LISTA[op] : null;
   if (!f) throw new Error(`operazione sconosciuta: ${op}`);
   return f(contenuto, args);
+}
+
+/**
+ * Questa versione dell'app sa fare l'operazione? Una versione più nuova può averne lasciate in coda di sconosciute (un
+ * ritorno indietro, dalla 3.2 alla 3.1): l'archivio le tiene in coda per lei e le salta, senza fermarsi.
+ */
+export function conosciuta(op) {
+  return Object.hasOwn(OPERAZIONI, op) || dellaLista(op);
+}
+
+/**
+ * Un'operazione prima di andare in coda: per quelle della lista l'istante viene dopo tutto quello che il telefono vede
+ * adesso (modifiche-lista.js → preparaLista, l'orologio logico ibrido). leggi(nome): il file come lo vede il telefono.
+ */
+export function prepara(op, args, leggi) {
+  return dellaLista(op) ? preparaLista(leggi(FILE_LISTA), op, args) : args;
 }
 
 const NOMI_BASE = { lui: 'Lui', lei: 'Lei', diviso: 'diviso' };
@@ -161,7 +181,7 @@ export function messaggio(ops, chiScrive, nomi = {}) {
       case 'eliminaScontrino': return `tolto lo scontrino ${args.id}`;
       case 'chiRiga': return `riga ${args.riga} di ${args.id} → ${NOMI_CHI[args.chi] || 'regola'}`;
       case 'chiPagamento': return `pagamento ${args.indice + 1} di ${args.id} → ${NOMI_CHI[args.chi] || 'metodo'}`;
-      default: return op;
+      default: return messaggioLista(op, args, NOMI_CHI) || op;
     }
   });
   const testa = parti.length === 1 ? parti[0] : `${parti.length} modifiche: ${parti.slice(0, 3).join('; ')}${parti.length > 3 ? '…' : ''}`;

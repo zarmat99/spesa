@@ -9,11 +9,14 @@ import { allineaNomi, indovinaCategoria, nomeLeggibile, chiPagamento, analizzaSc
 import { formatEuro, formatGiorno, cent, euro, leggiImporto, formatNumero } from '../util.js';
 import { leggibile, opzioniChi, inizialiDi, frasePaganti, pagantiDi, link } from './comuni.js';
 import { chiDaLidl } from '../offerte.js';
+import { chiDaLista, chiusuraDaScontrino, giornoDi } from '../lista.js';
 
 const NB = ' '; // spazio che non va a capo
 
 /** Per un prodotto mai visto: di chi è secondo la scelta fatta prima sul prodotto Lidl corrispondente, se c'è. */
 const sceltaDaLidl = (ctx, a) => (ctx.dati.regole[a.nome] ? null : chiDaLidl(leggibile(ctx, a.nome), ctx.dati.regoleLidl));
+/** Per un prodotto mai visto: di chi è secondo una voce scritta a mano della lista con una persona («Hummus», di lei). */
+const sceltaDaLista = (ctx, a) => (ctx.dati.regole[a.nome] ? null : chiDaLista(leggibile(ctx, a.nome), ctx.dati.lista?.voci || []));
 
 /** Il campo nascosto per scegliere gli screenshot: lo apre il pulsante «Nuovo scontrino» (un'etichetta per il campo). */
 export function campoScreenshot(ctx, id = 'scegli-foto') {
@@ -321,7 +324,7 @@ export function preparaBozza(ctx, righe, fonte, { apri = true } = {}) {
   };
   ricontrolla(b);
   // i prodotti nuovi restano nel gruppo «da scegliere» anche dopo la scelta (niente righe che saltano)
-  b.nuove = new Set(articoli.filter((a) => !dati.regole[a.nome] && !sceltaDaLidl(ctx, a)).map((a) => a._id));
+  b.nuove = new Set(articoli.filter((a) => !dati.regole[a.nome] && !sceltaDaLidl(ctx, a) && !sceltaDaLista(ctx, a)).map((a) => a._id));
   ctx.app.bozza = b;
   // finita mentre si era altrove: nei Conti il pulsante diventa «Riprendi lo scontrino»; il ridisegno passa dalla
   // guardia (se intanto si scrive nella ricerca di Prodotti, aspetta)
@@ -353,8 +356,8 @@ function ricontrolla(b) {
 
 // ---------- 3. revisione ----------
 
-/** Di chi è ogni riga adesso: la scelta fatta qui, la regola, la scelta fatta nei prodotti Lidl. */
-const sceltoPer = (ctx, b, a) => b.scelte.righe[a._id] || ctx.dati.regole[a.nome] || sceltaDaLidl(ctx, a) || null;
+/** Di chi è ogni riga adesso: la scelta fatta qui, la regola, la scelta fatta nei prodotti Lidl o nella lista. */
+const sceltoPer = (ctx, b, a) => b.scelte.righe[a._id] || ctx.dati.regole[a.nome] || sceltaDaLidl(ctx, a) || sceltaDaLista(ctx, a) || null;
 
 function faseRevisione(ctx) {
   const b = ctx.app.bozza;
@@ -454,7 +457,7 @@ function piede(ctx, b, mancano, salvabile) {
       h('span', { class: 'chi' }, disco('lui', ini.lui, 'piccolo'), h('span', {}, ctx.nome('lui'), ' ', h('b', {}, formatEuro(a.parte.lui)))),
       h('span', { class: 'chi' }, disco('lei', ini.lei, 'piccolo'), h('span', {}, ctx.nome('lei'), ' ', h('b', {}, formatEuro(a.parte.lei)))),
       mancano ? h('span', { class: 'chi' }, disco('nessuno', '?', 'piccolo'), h('b', {}, formatEuro(a.nessuno))) : null),
-    bottone(mancano ? `Salva (${mancano} da assegnare dopo)` : 'Salva lo scontrino', () => salva(ctx), { tipo: 'chiaro', icona: 'ok', classe: 'grande', disabilitato: !salvabile, id: 'salva-scontrino' }));
+    bottone(mancano ? `Salva (${mancano} da assegnare dopo)` : 'Salva lo scontrino', () => salvaDalPulsante(ctx), { tipo: 'chiaro', icona: 'ok', classe: 'grande', disabilitato: !salvabile, id: 'salva-scontrino' }));
   misuraPiede(el);
   return el;
 }
@@ -463,6 +466,7 @@ function rigaArticolo(ctx, b, a) {
   const i = b.scontrino.articoli.indexOf(a);
   const regola = ctx.dati.regole[a.nome] || null;
   const daLidl = sceltaDaLidl(ctx, a);
+  const daLista = daLidl ? null : sceltaDaLista(ctx, a);
   const scelto = sceltoPer(ctx, b, a);
   const sconto = a.sconti.reduce((t, x) => t + cent(x.importo), 0);
   const nuova = b.nuove?.has(a._id);
@@ -482,7 +486,8 @@ function rigaArticolo(ctx, b, a) {
       h('span', { class: 'a-nome' }, leggibile(ctx, a.nome)),
       h('span', { class: 'a-importo', title: corretto ? 'Importo corretto dalla lettura: controllalo' : null }, formatEuro(cent(a.netto))),
       h('span', { class: 'a-dettagli' }, h('span', { class: 'cassa' }, dettagli),
-        daLidl && !b.scelte.righe[a._id] ? [h('br'), 'scelto nei prodotti Lidl'] : null)),
+        daLidl && !b.scelte.righe[a._id] ? [h('br'), 'scelto nei prodotti Lidl'] : null,
+        daLista && !b.scelte.righe[a._id] ? [h('br'), 'scelto nella lista'] : null)),
     scelta);
 }
 
@@ -614,10 +619,11 @@ async function salva(ctx) {
   const regoleNuove = new Map();
   for (const a of s.articoli) {
     const regola = dati.regole[a.nome];
-    const scelto = b.scelte.righe[a._id] || (regola ? null : sceltaDaLidl(ctx, a));
+    const scelto = b.scelte.righe[a._id] || (regola ? null : sceltaDaLidl(ctx, a) || sceltaDaLista(ctx, a));
     if (!regola) { if (scelto) regoleNuove.set(a.nome, scelto); } else if (scelto && scelto !== regola) a.chi = scelto;
     delete a._id; // solo della revisione: lo scontrino si salva come prima
   }
+  // prima lo scontrino, le regole e i prodotti: sono loro che contano, e non devono dipendere dalla lista
   await ctx.modifica('aggiungiScontrino', { scontrino: s });
   for (const [nome, chi] of regoleNuove) await ctx.modifica('regola', { nome, chi });
   const giaNelCatalogo = new Set(Object.keys(dati.catalogo));
@@ -626,9 +632,40 @@ async function salva(ctx) {
     giaNelCatalogo.add(a.nome);
     await ctx.modifica('prodotto', { nome: a.nome, info: { nome: nomeLeggibile(a.nome), categoria: indovinaCategoria(a.nome, dati.catalogo) } });
   }
+  // poi la lista: le voci che sono nello scontrino (e quelle spuntate in negozio quel giorno) sono fatte; il resto resta.
+  // Contano solo uno scontrino recente e le voci aggiunte entro il suo giorno (vedi lista.chiusuraDaScontrino). Se qui
+  // qualcosa va storto (una lista scritta male), lo scontrino è salvato lo stesso: la lista resta com'era
+  let n = 0;
+  let listaFerma = false;
+  try {
+    const ora = ctx.ora ? ctx.ora() : new Date();
+    const chiusura = s.data ? chiusuraDaScontrino(dati.lista?.voci || [], s, { catalogo: dati.catalogo, oggi: giornoDi(ora) }) : { voci: [] };
+    if (chiusura.voci.length) await ctx.modifica('chiudiVoci', { voci: chiusura.voci, scontrino: { id: s.id, data: s.data }, il: ora.toISOString() });
+    n = chiusura.voci.length;
+  } catch (e) {
+    console.error('lista non aggiornata dallo scontrino', e);
+    listaFerma = true;
+  }
   ctx.app.bozza = null;
   ctx.app.ultimaAggiunta = { id: s.id, quando: Date.now() };
   // ai Conti, in cima: la spesa nuova è in «Da pareggiare» e il saldo è già aggiornato
   ctx.esci('#/', { inCima: true });
-  messaggio('Scontrino salvato', 'ok');
+  if (n) messaggio(`Scontrino salvato · ${n === 1 ? '1 voce fatta' : `${n} voci fatte`}`, 'ok', 5000, { testo: 'Lista', fai: () => ctx.vai('#/lista') });
+  else if (listaFerma) messaggio('Scontrino salvato. La lista non si è aggiornata: togliete a mano le voci fatte.', 'info', 6000, { testo: 'Lista', fai: () => ctx.vai('#/lista') });
+  else messaggio('Scontrino salvato', 'ok');
+}
+
+/**
+ * Il pulsante «Salva»: se il salvataggio non riesce, lo si dice (mai un tocco che non fa niente). Un salvataggio alla volta:
+ * il segno si guarda prima di ogni altra cosa, così un doppio tocco (il secondo arriva mentre il primo aspetta la coda)
+ * non salva due volte, non dice due messaggi e non fa due «indietro» (che porterebbero fuori dall'app).
+ */
+let salvando = false;
+function salvaDalPulsante(ctx) {
+  if (salvando) return;
+  salvando = true;
+  salva(ctx).catch((e) => {
+    console.error('scontrino non salvato', e);
+    messaggio(`Lo scontrino non si è salvato: ${e?.message || 'errore inatteso'}. Riprova.`, 'errore', 8000);
+  }).finally(() => { salvando = false; });
 }
